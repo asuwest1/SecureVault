@@ -46,3 +46,14 @@ public record PagedResponse<T>(
     int PageSize,
     int TotalCount
 );
+
+public record DeletedSecretResponse(
+    Guid Id,
+    string Name,
+    SecretType Type,
+    Guid FolderId,
+    DateTimeOffset DeletedAt,
+    DateTimeOffset? PurgeAfter
+);
+
+public record SecretAclResponse(Guid RoleId, string RoleName, SecretPermission Permissions);

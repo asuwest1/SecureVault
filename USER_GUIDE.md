@@ -131,14 +131,17 @@ After login you land on the **Vault** page, which is divided into three areas:
 2. Click the **...** (actions) menu and select **Edit**, or click the secret name to open its detail page, then click **Edit**.
 3. Modify the fields and click **Save**.
 
-Each save creates a new version. Up to 20 previous versions are retained (see [Version History](#9-version-history)).
+Changing the value keeps the old one as a version. Up to 20 previous versions are retained (see [Version History](#9-version-history)).
 
 ### Delete a Secret
 
 1. Open the secret's actions menu and select **Delete**.
 2. Confirm the deletion in the dialog.
 
-Deleted secrets are soft-deleted and retained for 30 days before permanent removal. Contact your administrator if you need to recover a recently deleted secret.
+Deleted secrets are soft-deleted and retained for 30 days before permanent removal. Anyone with **Change** permission on a deleted secret can restore it. There is no screen for this yet; use the API:
+
+- `GET /api/v1/secrets/deleted` lists the deleted secrets you can restore.
+- `POST /api/v1/secrets/{secretId}/restore` restores one.
 
 ### Search and Filter
 
@@ -181,6 +184,12 @@ Roles are named groups of permissions. A user can have multiple roles.
 | **Change** | Update an existing secret's value or metadata |
 | **Delete** | Soft-delete a secret |
 
+### Folder and Secret Permissions
+
+Permissions set on a folder apply to every secret in it and its subfolders. Setting a permission on a **secret** restricts that secret: only roles listed on it have access, and folder permissions no longer count. Super Admins always have access.
+
+Removing the last role from a secret lifts the restriction, and folder permissions apply again.
+
 ### Create a Role (Administrators)
 
 1. Go to **Admin → Roles**.
@@ -194,6 +203,10 @@ Roles are named groups of permissions. A user can have multiple roles.
 2. Under **Secret Access Control**, select the secret or folder.
 3. Toggle the desired permissions (View, Add, Change, Delete).
 4. Click **Save ACL**.
+
+### Delete a Role
+
+Deleting a role removes it from its users, folders and secrets. A role cannot be deleted while a secret is restricted to that role alone, because the secret would open up to everyone with folder access. `GET /api/v1/roles/{roleId}/impact` shows what would be affected.
 
 ### Assign a Role to a User
 
@@ -232,12 +245,11 @@ Secret values are never displayed automatically. You must explicitly reveal them
 
 SecureVault keeps up to **20 previous versions** of each secret value.
 
-### View Version History
+You need **Change** permission on the secret. There is no screen for this yet; use the API:
 
-1. Open the secret's detail page.
-2. Click **Version History**.
-3. A list of previous versions is shown with timestamps and the user who made each change.
-4. Click a version to view its (encrypted) metadata. To restore a previous value, edit the secret and re-enter the old value manually.
+- `GET /api/v1/secrets/{secretId}/versions` lists previous versions.
+- `GET /api/v1/secrets/{secretId}/versions/{number}` reveals a previous value. This is recorded in the audit log.
+- `POST /api/v1/secrets/{secretId}/versions/{number}/restore` makes it the current value. The value it replaces becomes a version, so you can undo this.
 
 ---
 

@@ -52,7 +52,8 @@ public class SecretsController : ControllerBase
 
         if (!isSuperAdmin)
         {
-            var accessibleIds = await _permissions.GetAccessibleSecretIdsAsync(userId, roleIds, false, ct);
+            var accessibleIds = await _permissions.GetAccessibleSecretIdsAsync(
+                userId, roleIds, false, cancellationToken: ct);
             query = query.Where(s => accessibleIds.Contains(s.Id));
         }
 
@@ -127,38 +128,14 @@ public class SecretsController : ControllerBase
     [RequireSecretPermission(SecretPermission.View)]
     public async Task<IActionResult> GetValue(Guid id, CancellationToken ct)
     {
-        var (userId, _, _) = GetCallerInfo();
-        var username = User.FindFirstValue(ClaimTypes.Name);
-        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
-
         var secret = await _db.Secrets.AsNoTracking()
             .FirstOrDefaultAsync(s => s.Id == id && s.DeletedAt == null, ct);
 
         if (secret == null) return NotFound();
 
-        var dek = _encryption.UnwrapDek(secret.DekEnc);
-        byte[]? plaintext = null;
-        try
-        {
-            plaintext = _encryption.Decrypt(secret.ValueEnc, secret.Nonce, dek);
-
-            // Audit BEFORE returning to caller
-            await _audit.LogAsync(
-                AuditAction.SecretViewed,
-                actorUserId: userId,
-                actorUsername: username,
-                targetType: "Secret",
-                targetId: id,
-                ipAddress: ip,
-                detail: new Dictionary<string, object?> { ["secret_type"] = secret.Type.ToString() });
-
-            return Ok(new SecretValueResponse(Encoding.UTF8.GetString(plaintext)));
-        }
-        finally
-        {
-            if (plaintext != null) CryptographicOperations.ZeroMemory(plaintext);
-            CryptographicOperations.ZeroMemory(dek);
-        }
+        return await DecryptAsync(secret.ValueEnc, secret.DekEnc, secret.Nonce,
+            AuditAction.SecretViewed, id,
+            new Dictionary<string, object?> { ["secret_type"] = secret.Type.ToString() });
     }
 
     [HttpPost]
@@ -263,29 +240,8 @@ public class SecretsController : ControllerBase
                 return NotFound();  // 404, not 403 — prevents folder existence disclosure
         }
 
-        // Version management: save current version before overwrite
-        var currentVersionNum = secret.Versions.Any()
-            ? secret.Versions.Max(v => v.VersionNumber)
-            : 0;
-
-        // Enforce 20-version cap: delete oldest if at limit
-        if (secret.Versions.Count >= MaxVersions)
-        {
-            var oldest = secret.Versions.OrderBy(v => v.VersionNumber).First();
-            _db.SecretVersions.Remove(oldest);
-        }
-
-        _db.SecretVersions.Add(new SecretVersion
-        {
-            Id = Guid.NewGuid(),
-            SecretId = secret.Id,
-            VersionNumber = currentVersionNum + 1,
-            ValueEnc = secret.ValueEnc,
-            DekEnc = secret.DekEnc,
-            Nonce = secret.Nonce,
-            CreatedByUserId = userId,
-            CreatedAt = DateTimeOffset.UtcNow
-        });
+        // Versions hold previous values, so metadata-only edits do not use one up
+        if (request.Value != null) SnapshotCurrentValue(secret, userId);
 
         // Apply updates
         if (request.Name != null) secret.Name = request.Name;
@@ -357,8 +313,52 @@ public class SecretsController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>Lists soft-deleted secrets the caller could restore.</summary>
+    [HttpGet("deleted")]
+    public async Task<IActionResult> ListDeleted(
+        [FromQuery] int page = 1, [FromQuery] int pageSize = 50, CancellationToken ct = default)
+    {
+        var (userId, roleIds, isSuperAdmin) = GetCallerInfo();
+        page = Math.Max(page, 1);
+        pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
+
+        var query = _db.Secrets.IgnoreQueryFilters().AsNoTracking().Where(s => s.DeletedAt != null);
+        if (!isSuperAdmin)
+        {
+            var restorableIds = await _permissions.GetAccessibleSecretIdsAsync(
+                userId, roleIds, false, SecretPermission.Change, deleted: true, ct);
+            query = query.Where(s => restorableIds.Contains(s.Id));
+        }
+
+        var total = await query.CountAsync(ct);
+        var items = await query
+            .OrderByDescending(s => s.DeletedAt)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(s => new DeletedSecretResponse(
+                s.Id, s.Name, s.Type, s.FolderId, s.DeletedAt!.Value, s.PurgeAfter))
+            .ToListAsync(ct);
+
+        return Ok(new PagedResponse<DeletedSecretResponse>(items, page, pageSize, total));
+    }
+
+    [HttpPost("{id:guid}/restore")]
+    [RequireSecretPermission(SecretPermission.Change, IncludeDeleted = true)]
+    public async Task<IActionResult> Restore(Guid id, CancellationToken ct)
+    {
+        var secret = await _db.Secrets.IgnoreQueryFilters()
+            .FirstOrDefaultAsync(s => s.Id == id && s.DeletedAt != null, ct);
+        if (secret == null) return NotFound();
+
+        secret.DeletedAt = null;
+        secret.PurgeAfter = null;
+
+        await AuditSecretAsync(AuditAction.SecretRestored, id);
+        return NoContent();
+    }
+
     [HttpGet("{id:guid}/versions")]
-    [RequireSecretPermission(SecretPermission.View)]
+    [RequireSecretPermission(SecretPermission.Change)]
     public async Task<IActionResult> GetVersions(Guid id, CancellationToken ct)
     {
         var exists = await _db.Secrets
@@ -376,6 +376,110 @@ public class SecretsController : ControllerBase
 
         return Ok(versions);
     }
+
+    /// <summary>Decrypts and returns a previous value. Audited like the current one.</summary>
+    [HttpGet("{id:guid}/versions/{versionNumber:int}")]
+    [RequireSecretPermission(SecretPermission.Change)]
+    public async Task<IActionResult> GetVersionValue(Guid id, int versionNumber, CancellationToken ct)
+    {
+        var version = await _db.SecretVersions.AsNoTracking()
+            .FirstOrDefaultAsync(v => v.SecretId == id && v.VersionNumber == versionNumber
+                && _db.Secrets.Any(s => s.Id == id), ct);
+        if (version == null) return NotFound();
+
+        return await DecryptAsync(version.ValueEnc, version.DekEnc, version.Nonce,
+            AuditAction.SecretVersionViewed, id,
+            new Dictionary<string, object?> { ["version"] = versionNumber });
+    }
+
+    /// <summary>
+    /// Makes a previous value current. The value being replaced becomes a version itself,
+    /// so this can be undone.
+    /// </summary>
+    [HttpPost("{id:guid}/versions/{versionNumber:int}/restore")]
+    [RequireSecretPermission(SecretPermission.Change)]
+    public async Task<IActionResult> RestoreVersion(Guid id, int versionNumber, CancellationToken ct)
+    {
+        var secret = await _db.Secrets
+            .Include(s => s.Versions)
+            .FirstOrDefaultAsync(s => s.Id == id && s.DeletedAt == null, ct);
+        var version = secret?.Versions.FirstOrDefault(v => v.VersionNumber == versionNumber);
+        if (secret == null || version == null) return NotFound();
+
+        var (userId, _, _) = GetCallerInfo();
+        SnapshotCurrentValue(secret, userId);
+
+        // Still encrypted under the version's own DEK; no need to decrypt it here
+        secret.ValueEnc = version.ValueEnc;
+        secret.DekEnc = version.DekEnc;
+        secret.Nonce = version.Nonce;
+        secret.UpdatedByUserId = userId;
+        secret.UpdatedAt = DateTimeOffset.UtcNow;
+
+        await AuditSecretAsync(AuditAction.SecretUpdated, id,
+            new Dictionary<string, object?> { ["restored_version"] = versionNumber });
+        return NoContent();
+    }
+
+    /// <summary>Lists the roles this secret is restricted to. Empty means folder permissions apply.</summary>
+    [HttpGet("{id:guid}/acl")]
+    [RequireSecretPermission(SecretPermission.Change)]
+    public async Task<IActionResult> GetAcl(Guid id, CancellationToken ct)
+    {
+        if (!await _db.Secrets.AnyAsync(s => s.Id == id, ct)) return NotFound();
+
+        return Ok(await _db.SecretAcls.AsNoTracking()
+            .Where(a => a.SecretId == id)
+            .OrderBy(a => a.Role.Name)
+            .Select(a => new SecretAclResponse(a.RoleId, a.Role.Name, a.Permissions))
+            .ToListAsync(ct));
+    }
+
+    /// <summary>
+    /// Decrypts a value and audits the access BEFORE returning it.
+    /// DEK and plaintext are zeroed in the finally block.
+    /// </summary>
+    private async Task<IActionResult> DecryptAsync(byte[] valueEnc, byte[] dekEnc, byte[] nonce,
+        AuditAction action, Guid secretId, Dictionary<string, object?> detail)
+    {
+        var dek = _encryption.UnwrapDek(dekEnc);
+        byte[]? plaintext = null;
+        try
+        {
+            plaintext = _encryption.Decrypt(valueEnc, nonce, dek);
+            await AuditSecretAsync(action, secretId, detail);
+            return Ok(new SecretValueResponse(Encoding.UTF8.GetString(plaintext)));
+        }
+        finally
+        {
+            if (plaintext != null) CryptographicOperations.ZeroMemory(plaintext);
+            CryptographicOperations.ZeroMemory(dek);
+        }
+    }
+
+    /// <summary>Stores the current value as a version, dropping the oldest at the cap.</summary>
+    private void SnapshotCurrentValue(Secret secret, Guid userId)
+    {
+        var next = secret.Versions.Select(v => v.VersionNumber).DefaultIfEmpty(0).Max() + 1;
+        if (secret.Versions.Count >= MaxVersions)
+            _db.SecretVersions.Remove(secret.Versions.OrderBy(v => v.VersionNumber).First());
+
+        _db.SecretVersions.Add(new SecretVersion
+        {
+            Id = Guid.NewGuid(),
+            SecretId = secret.Id,
+            VersionNumber = next,
+            ValueEnc = secret.ValueEnc,
+            DekEnc = secret.DekEnc,
+            Nonce = secret.Nonce,
+            CreatedByUserId = userId,
+            CreatedAt = DateTimeOffset.UtcNow
+        });
+    }
+
+    private Task AuditSecretAsync(AuditAction action, Guid secretId, Dictionary<string, object?>? detail = null) =>
+        _audit.LogAsync(action, GetCallerInfo().userId, User.FindFirstValue(ClaimTypes.Name),
+            "Secret", secretId, HttpContext.Connection.RemoteIpAddress?.ToString(), detail);
 
     private (Guid userId, List<Guid> roleIds, bool isSuperAdmin) GetCallerInfo()
     {

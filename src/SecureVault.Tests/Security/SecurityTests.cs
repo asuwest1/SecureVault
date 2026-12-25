@@ -220,6 +220,145 @@ public class SecurityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task SecretAcl_RestrictsToListedRoles_AndGuardsRoleDeletion()
+    {
+        var admin = await SetupAndLoginAsync();
+        using var scope = _factory!.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var parent = await db.Folders.SingleAsync();
+        UseToken(admin);
+        var child = (await (await Client.PostAsJsonAsync("/api/v1/folders", new { Name = "Child", ParentFolderId = parent.Id }))
+            .Content.ReadFromJsonAsync<FolderResult>())!;
+        var secretId = await CreateSecretAsync(Guid.Parse(child.Id), "v1");
+        var (readerRole, reader) = await AddUserWithRoleAsync(db, scope, "reader");
+        var (ownerRole, owner) = await AddUserWithRoleAsync(db, scope, "owner");
+        db.FolderAcls.Add(new Core.Entities.FolderAcl { FolderId = parent.Id, RoleId = readerRole, Permissions = Core.Enums.SecretPermission.View });
+        await db.SaveChangesAsync();
+        var url = $"/api/v1/secrets/{secretId}";
+        var acl = $"/api/v1/roles/{ownerRole}/secret-acl";
+
+        // Unrestricted: folder access inherited from the parent applies, and the report is empty.
+        await ExpectAccessAsync(reader, url, true);
+        await ExpectAccessAsync(owner, url, false);
+        (await RunImpactReportAsync(db)).Should().BeEmpty();
+
+        // Naming the owner role cuts off the reader, exactly as the report says.
+        UseToken(admin);
+        (await Client.PutAsJsonAsync(acl, new { SecretId = secretId, Permissions = 1 })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        await ExpectAccessAsync(reader, url, false);
+        await ExpectAccessAsync(owner, url, true);
+        (await RunImpactReportAsync(db)).Should().Equal($"reader {secretId} active yes no no");
+
+        // The owner role is the only one on the secret, so deleting it would reopen the secret.
+        UseToken(admin);
+        var impact = await Client.GetFromJsonAsync<System.Text.Json.JsonElement>($"/api/v1/roles/{ownerRole}/impact");
+        impact.GetProperty("canDelete").GetBoolean().Should().BeFalse();
+        impact.GetProperty("users")[0].GetProperty("username").GetString().Should().Be("owner");
+        impact.GetProperty("secrets")[0].GetProperty("onlyRole").GetBoolean().Should().BeTrue();
+        (await Client.DeleteAsync($"/api/v1/roles/{ownerRole}")).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        await ExpectAccessAsync(reader, url, false);
+
+        // Lifting the restriction brings folder permissions back.
+        UseToken(admin);
+        (await Client.DeleteAsync($"{acl}/{secretId}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        await ExpectAccessAsync(reader, url, true);
+
+        // With a second role on the secret, the first can be deleted and the restriction stays.
+        var (keeperRole, keeper) = await AddUserWithRoleAsync(db, scope, "keeper");
+        UseToken(admin);
+        foreach (var role in new[] { ownerRole, keeperRole })
+            (await Client.PutAsJsonAsync($"/api/v1/roles/{role}/secret-acl", new { SecretId = secretId, Permissions = 1 }))
+                .StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await Client.DeleteAsync($"/api/v1/roles/{ownerRole}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        await ExpectAccessAsync(reader, url, false);
+        await ExpectAccessAsync(keeper, url, true);
+
+        // Folder grants do not block deletion.
+        UseToken(admin);
+        (await Client.DeleteAsync($"/api/v1/roles/{readerRole}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await db.FolderAcls.CountAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task DeletedSecret_CanBeRestored_OnlyWithChangePermission()
+    {
+        var admin = await SetupAndLoginAsync();
+        using var scope = _factory!.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var folder = await db.Folders.SingleAsync();
+        var (viewRole, viewer) = await AddUserWithRoleAsync(db, scope, "viewer");
+        var (editRole, editor) = await AddUserWithRoleAsync(db, scope, "editor");
+        db.FolderAcls.AddRange(
+            new Core.Entities.FolderAcl { FolderId = folder.Id, RoleId = viewRole, Permissions = Core.Enums.SecretPermission.View },
+            new Core.Entities.FolderAcl { FolderId = folder.Id, RoleId = editRole, Permissions = Core.Enums.SecretPermission.View | Core.Enums.SecretPermission.Change });
+        await db.SaveChangesAsync();
+        UseToken(admin);
+        var id = await CreateSecretAsync(folder.Id, "keep me");
+        var hidden = await CreateSecretAsync(folder.Id, "restricted");
+        (await Client.PutAsJsonAsync($"/api/v1/roles/{viewRole}/secret-acl", new { SecretId = hidden, Permissions = 1 }))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await Client.PostAsync($"/api/v1/secrets/{id}/restore", null)).StatusCode.Should().Be(HttpStatusCode.NotFound, "it is not deleted");
+        foreach (var secret in new[] { id, hidden })
+            (await Client.DeleteAsync($"/api/v1/secrets/{secret}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await ListDeletedAsync()).Should().BeEquivalentTo(new[] { id, hidden });
+
+        UseToken(viewer);
+        (await ListDeletedAsync()).Should().BeEmpty();
+        (await Client.PostAsync($"/api/v1/secrets/{id}/restore", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        UseToken(editor);
+        (await ListDeletedAsync()).Should().Equal(id);
+        (await Client.PostAsync($"/api/v1/secrets/{hidden}/restore", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await Client.PostAsync($"/api/v1/secrets/{id}/restore", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await RevealAsync($"/api/v1/secrets/{id}/value")).Should().Be("keep me");
+        var row = await db.Secrets.AsNoTracking().SingleAsync(s => s.Id == id);
+        row.PurgeAfter.Should().BeNull();
+        (await db.AuditLogs.CountAsync(a => a.Action == Core.Enums.AuditAction.SecretRestored && a.TargetId == id)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task PreviousValues_CanBeViewedAndRestored_WithChangePermission()
+    {
+        var admin = await SetupAndLoginAsync();
+        using var scope = _factory!.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var folder = await db.Folders.SingleAsync();
+        var (viewRole, viewer) = await AddUserWithRoleAsync(db, scope, "viewer");
+        db.FolderAcls.Add(new Core.Entities.FolderAcl { FolderId = folder.Id, RoleId = viewRole, Permissions = Core.Enums.SecretPermission.View });
+        await db.SaveChangesAsync();
+        UseToken(admin);
+        var id = await CreateSecretAsync(folder.Id, "value 1");
+        var url = $"/api/v1/secrets/{id}";
+
+        // Metadata-only edits do not push real values out of the history.
+        (await Client.PutAsJsonAsync(url, new { Notes = "note" })).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await db.SecretVersions.CountAsync()).Should().Be(0);
+
+        for (var i = 2; i <= 21; i++)
+            (await Client.PutAsJsonAsync(url, new { Value = $"value {i}" })).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await db.SecretVersions.CountAsync()).Should().Be(20);
+        (await RevealAsync($"{url}/versions/1")).Should().Be("value 1");
+        (await db.AuditLogs.CountAsync(a => a.Action == Core.Enums.AuditAction.SecretVersionViewed && a.TargetId == id)).Should().Be(1);
+
+        // Restoring the oldest at the cap: it is dropped from the history but becomes current.
+        (await Client.PostAsync($"{url}/versions/1/restore", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await RevealAsync($"{url}/value")).Should().Be("value 1");
+        (await RevealAsync($"{url}/versions/21")).Should().Be("value 21");
+        (await db.SecretVersions.CountAsync()).Should().Be(20);
+        (await Client.GetAsync($"{url}/versions/1")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        UseToken(viewer);
+        await ExpectAccessAsync(viewer, url, true);
+        foreach (var path in new[] { "versions", "versions/5", "acl" })
+            (await Client.GetAsync($"{url}/{path}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await Client.PostAsync($"{url}/versions/5/restore", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        UseToken(admin);
+        (await Client.DeleteAsync(url)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await Client.GetAsync($"{url}/versions/5")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
     public async Task AuditInsertFailure_RollsBackSecretCreation()
     {
         var token = await SetupAndLoginAsync();
@@ -418,6 +557,55 @@ public class SecurityTests : IAsyncLifetime
 
         response.StatusCode.Should().Be(HttpStatusCode.Gone,
             because: "setup endpoint must be disabled after initialization");
+    }
+
+    private void UseToken(string token) => Client.DefaultRequestHeaders.Authorization = new("Bearer", token);
+
+    private static async Task<(Guid RoleId, string Token)> AddUserWithRoleAsync(AppDbContext db, IServiceScope scope, string name)
+    {
+        var role = new Core.Entities.Role { Id = Guid.NewGuid(), Name = name, CreatedAt = DateTimeOffset.UtcNow };
+        var user = new Core.Entities.User { Id = Guid.NewGuid(), Username = name, Email = $"{name}@test.com" };
+        db.AddRange(role, user, new Core.Entities.UserRole { UserId = user.Id, RoleId = role.Id });
+        await db.SaveChangesAsync();
+        return (role.Id, scope.ServiceProvider.GetRequiredService<TokenService>().GenerateAccessToken(user, [role.Id]).token);
+    }
+
+    private async Task<Guid> CreateSecretAsync(Guid folderId, string value)
+    {
+        var response = await Client.PostAsJsonAsync("/api/v1/secrets", new { Name = value, Value = value, Type = 1, FolderId = folderId });
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        return (await response.Content.ReadFromJsonAsync<SecretResult>())!.Id;
+    }
+
+    /// <summary>Checks the single-secret and list paths, which resolve permissions separately.</summary>
+    private async Task ExpectAccessAsync(string token, string url, bool allowed)
+    {
+        UseToken(token);
+        (await Client.GetAsync(url)).StatusCode.Should().Be(allowed ? HttpStatusCode.OK : HttpStatusCode.NotFound);
+        var list = await Client.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/v1/secrets");
+        list.GetProperty("totalCount").GetInt32().Should().Be(allowed ? 1 : 0);
+    }
+
+    private async Task<List<Guid>> ListDeletedAsync()
+    {
+        var list = await Client.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/v1/secrets/deleted");
+        return list.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetGuid()).ToList();
+    }
+
+    private async Task<string?> RevealAsync(string url) =>
+        (await Client.GetFromJsonAsync<System.Text.Json.JsonElement>(url)).GetProperty("value").GetString();
+
+    private static async Task<List<string>> RunImpactReportAsync(AppDbContext db)
+    {
+        await using var connection = new Microsoft.Data.SqlClient.SqlConnection(db.Database.GetConnectionString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "report-secret-acl-impact.sql"));
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<string>();
+        while (await reader.ReadAsync())
+            rows.Add($"{reader["username"]} {reader["secret_id"]} {reader["secret_state"]} {reader["loses_view"]} {reader["loses_change"]} {reader["loses_delete"]}");
+        return rows;
     }
 
     private async Task<string> SetupAndLoginAsync()

@@ -167,6 +167,7 @@ dotnet ef migrations add <Name> --output-dir Data/Migrations \
 2. Backend: restore → build → unit tests → vulnerability scan
 3. Integration tests (Testcontainers + Microsoft SQL Server 2022)
 4. Trivy filesystem scan (fails on CRITICAL/HIGH CVEs)
+5. Dependency review, on PRs only (fails on HIGH severity)
 
 > Note: there is no production Docker image. The Testcontainers-based
 > integration test suite still requires a Docker daemon on the CI runner
@@ -175,7 +176,7 @@ dotnet ef migrations add <Name> --output-dir Data/Migrations \
 
 **`security-scan.yml`** — Weekly (Mondays 02:00 UTC):
 - CodeQL SAST (C# + JavaScript)
-- Dependency review (fails on HIGH severity)
+- Dependency audit: npm and NuGet (fails on HIGH severity)
 
 ---
 

@@ -504,13 +504,12 @@ function canAccess(userId, secretId, permission):
 
   userRoleIds = SELECT role_id FROM user_roles WHERE user_id = userId
 
-  -- Check secret-level ACL first
-  aclEntry = SELECT * FROM secret_acl
-             WHERE secret_id = secretId
-               AND role_id = ANY(userRoleIds)
+  -- Any ACL entry on the secret, for any role, restricts it to the listed roles
+  secretAcl = SELECT * FROM secret_acl
+              WHERE secret_id = secretId
 
-  if aclEntry exists:
-    return ANY(aclEntry.{permission}) ? ALLOW : DENY
+  if secretAcl is not empty:
+    return ANY(secretAcl.{permission} WHERE role_id = ANY(userRoleIds)) ? ALLOW : DENY
 
   -- Fall back to folder-level ACL (inherited)
   folderId = secret.folder_id
@@ -610,6 +609,9 @@ Format:   application/json
 | `PUT` | `/roles/{id}` | Super Admin | Update role |
 | `DELETE` | `/roles/{id}` | Super Admin | Delete role (with impact preview) |
 | `GET` | `/roles/{id}/members` | Super Admin | List users in role |
+| `GET` | `/roles/{id}/impact` | Super Admin | Users, secrets and folders affected by deleting the role |
+| `PUT` | `/roles/{id}/secret-acl` | Super Admin | Grant the role permissions on a secret |
+| `DELETE` | `/roles/{id}/secret-acl/{secretId}` | Super Admin | Remove the role from a secret's ACL |
 
 #### Folders
 
@@ -632,9 +634,11 @@ Format:   application/json
 | `GET` | `/secrets/{id}/value` | View | Decrypt and return secret value — **audited** |
 | `PUT` | `/secrets/{id}` | Change | Update secret |
 | `DELETE` | `/secrets/{id}` | Delete | Soft-delete secret |
+| `GET` | `/secrets/deleted` | Change (scoped) | List secrets in Trash |
 | `POST` | `/secrets/{id}/restore` | Change | Restore from Trash |
 | `GET` | `/secrets/{id}/versions` | Change | List version history |
 | `GET` | `/secrets/{id}/versions/{ver}` | Change | Get historical version value — **audited** |
+| `POST` | `/secrets/{id}/versions/{ver}/restore` | Change | Make a historical value current |
 | `GET` | `/secrets/{id}/acl` | Change | Get secret ACL |
 | `PUT` | `/secrets/{id}/acl` | Change | Update secret ACL |
 | `POST` | `/secrets/import` | Super Admin | Bulk import (CSV / KeePass XML) |

@@ -51,13 +51,37 @@ jobs:
         with:
           category: "/language:${{ matrix.language }}"
 
-  dependency-review:
-    name: Dependency Review
+  # Catches advisories published since the last change. Pull requests get a
+  # dependency review of their own in ci.yml; that action needs two revisions
+  # to compare, so it cannot run on a schedule.
+  dependency-audit:
+    name: Dependency Audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Dependency Review
-        uses: actions/dependency-review-action@v4
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
         with:
-          fail-on-severity: high
+          node-version: "20"
+
+      - name: npm audit (fail on high/critical)
+        working-directory: frontend
+        run: npm audit --audit-level=high
+
+      - name: Setup .NET 8
+        if: always()
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: NuGet audit (fail on high/critical)
+        if: always()
+        run: |
+          set -euo pipefail
+          dotnet restore
+          dotnet list package --vulnerable --include-transitive | tee vuln-report.txt
+          if grep -qE "Critical|High" vuln-report.txt; then
+            echo "Critical or High severity vulnerabilities found!"
+            exit 1
+          fi
