@@ -294,3 +294,11 @@ No rows means nobody is affected. To keep someone's access, add one of their rol
 secret first. No database migration is needed for this change.
 
 Viewing version history now needs Change permission; it previously needed only View.
+
+## Accounts and MFA (December 2026)
+
+Back up, then apply the `AccountSecurity` migration with `dotnet ef database update` before
+starting the new version. It adds two columns to `users` and the `mfa_recovery_codes` table.
+
+Users who already have MFA keep it, but have no recovery codes. Ask them to create some under
+**Account security**. Keep at least two Super Admins: an administrator cannot reset their own MFA.

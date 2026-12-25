@@ -14,6 +14,14 @@ class ApiError extends Error {
   }
 }
 
+/** The server's explanation of a rejected request (4xx), or the fallback. */
+export function errorMessage(err: unknown, fallback: string): string {
+  const message = err instanceof ApiError && err.status < 500
+    ? (err.data as { error?: unknown } | null | undefined)?.error
+    : undefined
+  return typeof message === 'string' ? message : fallback
+}
+
 let isRefreshing = false
 let refreshPromise: Promise<boolean> | null = null
 
@@ -151,6 +159,27 @@ export const authApi = {
       body: JSON.stringify({ mfaToken, code }),
     }),
 
+  enableMfa: (code: string) =>
+    apiRequest<{ accessToken: string; recoveryCodes: string[] }>('/auth/mfa/enable', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+
+  countRecoveryCodes: () =>
+    apiRequest<{ remaining: number }>('/auth/mfa/recovery-codes'),
+
+  regenerateRecoveryCodes: (code: string) =>
+    apiRequest<{ recoveryCodes: string[] }>('/auth/mfa/recovery-codes', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+
+  changePassword: (currentPassword: string, newPassword: string) =>
+    apiRequest<{ accessToken: string }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+
   logout: () =>
     apiRequest<void>('/auth/logout', { method: 'POST' }),
 
@@ -253,6 +282,12 @@ export const usersApi = {
     apiRequest<unknown>(`/users/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   delete: (id: string) =>
     apiRequest<void>(`/users/${id}`, { method: 'DELETE' }),
+  unlock: (id: string) =>
+    apiRequest<void>(`/users/${id}/unlock`, { method: 'POST' }),
+  resetPassword: (id: string) =>
+    apiRequest<{ temporaryPassword: string }>(`/users/${id}/reset-password`, { method: 'POST' }),
+  resetMfa: (id: string) =>
+    apiRequest<void>(`/users/${id}/reset-mfa`, { method: 'POST' }),
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

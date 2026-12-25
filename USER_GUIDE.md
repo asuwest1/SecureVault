@@ -50,6 +50,12 @@ Understanding these terms will help you use SecureVault effectively.
 
 After **5 consecutive failed login attempts** your account is locked for **15 minutes**. Contact your administrator to unlock it sooner.
 
+### Changing Your Password
+
+Open **Account security** from the vault sidebar and use **Change password**. New passwords need at least 12 characters, with upper and lower case letters, a digit and a special character. Your other sessions are signed out.
+
+If an administrator resets your password, sign in with the temporary one they give you. You must choose your own before you can do anything else.
+
 ### First-Time Setup
 
 If SecureVault has not yet been initialized you will be redirected to the **First Run Setup** page. Fill in the super-admin credentials to initialize the vault. This page is only available once.
@@ -68,17 +74,24 @@ If your account has MFA enabled:
 2. Open your authenticator app and enter the current 6-digit code.
 3. Click **Verify**.
 
+Each code works once. If you have just used one, wait for the next.
+
+If you don't have your authenticator, enter one of your recovery codes instead. If you have neither, ask an administrator to reset your MFA.
+
 ### Enrolling MFA (if not yet enabled)
 
 1. Open **Account security** from the vault sidebar.
 2. Select **Set up MFA**.
-3. Add a time-based account manually in your authenticator using the displayed setup key.
+3. Scan the QR code with your authenticator, or add a time-based account manually using the setup key.
 4. Enter its current six-digit code and select **Enable MFA**.
+5. Download your 10 recovery codes. They are shown only once.
 
 The current session remains signed in; other browser sessions are invalidated.
 MFA is enabled only after the code is verified.
 
-> Store a recovery copy of the setup key securely outside SecureVault. Separate one-time recovery codes are not implemented.
+### Recovery Codes
+
+Each recovery code signs you in once. Store them securely outside SecureVault. **Account security** shows how many are left. To replace them all, enter a current code from your authenticator there. Accounts that enabled MFA before recovery codes existed have none until they do this.
 
 ---
 
@@ -295,7 +308,7 @@ Only users with the **Super Admin** flag can access the User Management section.
    | Field | Required | Description |
    |-------|----------|-------------|
    | Username | Yes | Unique login identifier |
-   | Email | Yes | Used for notifications and password reset |
+   | Email | Yes | Contact address |
    | Password | Yes | Must meet complexity requirements |
    | Super Admin | No | Grants full administrative access |
 
@@ -321,10 +334,20 @@ Deactivated accounts cannot log in but are retained for audit trail completeness
 
 If a user is locked out after 5 failed login attempts:
 
-1. Open the user in **Admin → Users**.
-2. Click **Unlock Account**.
+1. Go to **Admin → Users**. The account shows a **Locked** badge.
+2. Click **Unlock** next to it.
 
 The lockout clears and the user can log in again immediately.
+
+### Reset a Password
+
+Click **Reset password** next to the user. SecureVault shows a temporary password once; give it to the user securely. They are signed out, and must choose a new password when they next sign in. Their API tokens keep working. Directory (LDAP) accounts are managed in the directory instead.
+
+### Reset MFA
+
+If a user has lost both their authenticator and recovery codes, click **Reset MFA** next to them. This removes their MFA, signs them out and revokes their API tokens. Confirm who is asking first.
+
+You cannot reset your own password or MFA here. Another administrator must reset your MFA, so keep at least two.
 
 ---
 
@@ -335,7 +358,8 @@ Every significant action in SecureVault is recorded in an **append-only audit lo
 ### Events That Are Logged
 
 - Login attempts (successful and failed), lockouts
-- MFA verification attempts
+- MFA verification attempts, recovery code use and MFA resets
+- Password changes, password resets and account unlocks
 - Secret creation, retrieval (value revealed), update, and deletion
 - Role and permission changes
 - User creation, deactivation, and role assignments
@@ -390,7 +414,7 @@ Follow these guidelines to use SecureVault safely:
 
 **Accounts and Passwords**
 - Use a strong, unique password for your SecureVault account (16+ characters, mixed character types).
-- Enable MFA on your account and store a recovery copy of the setup key securely.
+- Enable MFA on your account and store your recovery codes securely.
 - Never share your credentials with colleagues; create separate accounts for each person.
 
 **Secrets**

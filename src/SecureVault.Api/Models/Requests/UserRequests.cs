@@ -5,7 +5,7 @@ namespace SecureVault.Api.Models.Requests;
 public record CreateUserRequest(
     [Required, StringLength(100)] string Username,
     [Required, EmailAddress] string Email,
-    [Required, MinLength(12)] string Password,
+    [Required] string Password,
     bool IsSuperAdmin = false
 );
 

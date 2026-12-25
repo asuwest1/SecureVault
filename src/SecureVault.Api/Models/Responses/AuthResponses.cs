@@ -4,7 +4,8 @@ public record LoginResponse(
     string AccessToken,
     DateTimeOffset ExpiresAt,
     bool MfaRequired = false,
-    string? MfaToken = null
+    string? MfaToken = null,
+    IReadOnlyList<string>? RecoveryCodes = null  // Returned only once, when MFA is enabled
 );
 
 public record UserProfileResponse(

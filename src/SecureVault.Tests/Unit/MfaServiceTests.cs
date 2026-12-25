@@ -33,9 +33,10 @@ public class MfaServiceTests
         var code = new Totp(secret, step: 30, totpSize: 6).ComputeTotp();
         var sut = new MfaService(_encryption);
 
-        var result = sut.Verify(secret, code);
+        var result = sut.Verify(secret, code, out var timeStep);
 
         result.Should().BeTrue();
+        timeStep.Should().BeCloseTo(DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30, 1);
         _encryption.LastDecryptedBuffer.Should().OnlyContain(value => value == 0,
             "the decrypted TOTP secret should be cleared after verification");
     }
@@ -49,7 +50,7 @@ public class MfaServiceTests
     {
         var sut = new MfaService(_encryption);
 
-        sut.Verify([1, 2, 3], code).Should().BeFalse();
+        sut.Verify([1, 2, 3], code, out _).Should().BeFalse();
 
         _encryption.DecryptCallCount.Should().Be(0);
     }
@@ -62,7 +63,21 @@ public class MfaServiceTests
         var incorrectCode = validCode == "000000" ? "000001" : "000000";
         var sut = new MfaService(_encryption);
 
-        sut.Verify(secret, incorrectCode).Should().BeFalse();
+        sut.Verify(secret, incorrectCode, out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void RecoveryCodes_AreDistinct_AndHashIgnoresFormatting()
+    {
+        var codes = MfaService.GenerateRecoveryCodes();
+
+        codes.Should().HaveCount(10).And.OnlyHaveUniqueItems();
+        codes.Should().OnlyContain(c => System.Text.RegularExpressions.Regex.IsMatch(c, "^([0-9A-F]{4}-){3}[0-9A-F]{4}$"));
+        var hash = MfaService.HashRecoveryCode(codes[0]);
+        hash.Should().HaveLength(64);
+        MfaService.HashRecoveryCode($" {codes[0].Replace("-", "").ToLowerInvariant()} ").Should().Be(hash);
+        MfaService.HashRecoveryCode("123456").Should().BeNull();
+        MfaService.HashRecoveryCode("ZZZZ-ZZZZ-ZZZZ-ZZZZ").Should().BeNull();
     }
 
     private sealed class PassthroughEncryptionService : IEncryptionService

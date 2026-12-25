@@ -11,6 +11,8 @@ public enum AuditAction
     AuthMfaDisabled = 105,
     AuthMfaVerified = 106,
     AuthTokenRefresh = 107,
+    AuthMfaRecoveryUsed = 108,
+    AuthMfaRecoveryRegenerated = 109,
 
     // Secrets
     SecretCreated = 200,
@@ -34,6 +36,8 @@ public enum AuditAction
     UserPasswordChanged = 403,
     UserApiTokenCreated = 404,
     UserApiTokenRevoked = 405,
+    UserUnlocked = 406,
+    UserPasswordReset = 407,
 
     // Roles & ACL
     RoleCreated = 500,

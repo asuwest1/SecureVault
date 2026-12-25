@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { usersApi } from '@/api'
+import { errorMessage, usersApi } from '@/api'
 
 export function NewUserPage() {
   const navigate = useNavigate()
@@ -16,7 +16,7 @@ export function NewUserPage() {
       await usersApi.create({ username: form.get('username'), email: form.get('email'), password: form.get('password'), isSuperAdmin: form.has('admin') })
       await cache.invalidateQueries({ queryKey: ['users'] })
       navigate('/admin/users')
-    } catch { setError('Unable to create user. Check that the username and email are unique and the password is at least 12 characters.') }
+    } catch (err) { setError(errorMessage(err, 'Unable to create user. Check that the username and email are unique.')) }
     finally { setSaving(false) }
   }
   return <main className="max-w-lg mx-auto p-6">

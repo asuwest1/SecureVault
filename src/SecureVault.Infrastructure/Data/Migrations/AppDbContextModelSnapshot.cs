@@ -215,6 +215,33 @@ namespace SecureVault.Infrastructure.Data.Migrations
                     b.ToTable("folder_acl", (string)null);
                 });
 
+            modelBuilder.Entity("SecureVault.Core.Entities.MfaRecoveryCode", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("NEWID()");
+
+                    b.Property<string>("CodeHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .HasColumnName("code_hash");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_mfa_recovery_codes");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_mfa_recovery_codes_user_id");
+
+                    b.ToTable("mfa_recovery_codes", (string)null);
+                });
+
             modelBuilder.Entity("SecureVault.Core.Entities.RefreshToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -560,9 +587,19 @@ namespace SecureVault.Infrastructure.Data.Migrations
                         .HasColumnName("mfa_enabled")
                         .HasDefaultValue(false);
 
+                    b.Property<long?>("MfaLastUsedStep")
+                        .HasColumnType("bigint")
+                        .HasColumnName("mfa_last_used_step");
+
                     b.Property<byte[]>("MfaSecretEnc")
                         .HasColumnType("varbinary(max)")
                         .HasColumnName("mfa_secret_enc");
+
+                    b.Property<bool>("MustChangePassword")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasColumnName("must_change_password")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("PasswordHash")
                         .HasMaxLength(512)
@@ -667,6 +704,18 @@ namespace SecureVault.Infrastructure.Data.Migrations
                     b.Navigation("Folder");
 
                     b.Navigation("Role");
+                });
+
+            modelBuilder.Entity("SecureVault.Core.Entities.MfaRecoveryCode", b =>
+                {
+                    b.HasOne("SecureVault.Core.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_mfa_recovery_codes_users_user_id");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("SecureVault.Core.Entities.RefreshToken", b =>

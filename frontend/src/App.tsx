@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { useAuth } from '@/hooks/useAuth'
 import { useIdleTimeout } from '@/hooks/useIdleTimeout'
+import { useAuthStore } from '@/stores/authStore'
 import { LoginPage } from '@/pages/LoginPage'
 import { VaultPage } from '@/pages/VaultPage'
 import { SecretDetailPage } from '@/pages/SecretDetailPage'
@@ -10,12 +11,15 @@ import { AdminUsersPage } from '@/pages/AdminUsersPage'
 import { FirstRunPage } from '@/pages/FirstRunPage'
 import { SecretFormPage } from '@/pages/SecretFormPage'
 import { AccountSecurityPage } from '@/pages/AccountSecurityPage'
+import { ChangePasswordPage } from '@/pages/ChangePasswordPage'
 import { NewUserPage } from '@/pages/NewUserPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { isAuthenticated } = useAuth()
+  const mustChangePassword = useAuthStore(s => s.mustChangePassword)
   if (!isAuthenticated) return <Navigate to="/login" replace />
+  if (mustChangePassword) return <Navigate to="/change-password" replace />
   return <>{children}</>
 }
 
@@ -49,6 +53,7 @@ export default function App() {
     <Routes>
       <Route path="/setup" element={<FirstRunPage />} />
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/change-password" element={<ChangePasswordPage />} />
 
       <Route path="/" element={
         <RequireAuth>

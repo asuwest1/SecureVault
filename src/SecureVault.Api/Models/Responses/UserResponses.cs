@@ -10,8 +10,12 @@ public record UserResponse(
     bool IsLdapUser,
     bool MfaEnabled,
     DateTimeOffset CreatedAt,
-    IReadOnlyList<Guid> RoleIds
+    IReadOnlyList<Guid> RoleIds,
+    DateTimeOffset? LockedUntil = null,
+    bool MustChangePassword = false
 );
+
+public record TemporaryPasswordResponse(string TemporaryPassword);  // Returned only once
 
 public record ApiTokenResponse(
     Guid Id,

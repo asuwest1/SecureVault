@@ -1,7 +1,10 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Plus, UserX, UserCheck } from 'lucide-react'
-import { usersApi } from '@/api'
+import { errorMessage, usersApi } from '@/api'
+import { useAuthStore } from '@/stores/authStore'
+import { copyWithAutoClear } from '@/utils/clipboard'
 
 interface UserResponse {
   id: string
@@ -13,10 +16,16 @@ interface UserResponse {
   mfaEnabled: boolean
   createdAt: string
   roleIds: string[]
+  lockedUntil?: string
+  mustChangePassword: boolean
 }
 
 export function AdminUsersPage() {
   const queryClient = useQueryClient()
+  const currentUserId = useAuthStore((s) => s.userId)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [temporary, setTemporary] = useState<{ username: string; password: string } | null>(null)
 
   const { data: users, isLoading } = useQuery({
     queryKey: ['users'],
@@ -28,6 +37,31 @@ export function AdminUsersPage() {
       usersApi.update(id, { isActive }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['users'] }),
   })
+
+  const accountAction = useMutation({
+    mutationFn: (action: () => Promise<void>) => action(),
+    onMutate: () => { setError(''); setNotice(''); setTemporary(null) },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['users'] }),
+    onError: (err) => setError(errorMessage(err, 'Unable to update this account.')),
+  })
+  const unlock = (user: UserResponse) => accountAction.mutate(async () => {
+    await usersApi.unlock(user.id)
+    setNotice(`${user.username} is unlocked.`)
+  })
+  const resetPassword = (user: UserResponse) => {
+    if (!confirm(`Reset ${user.username}'s password? They will be signed out and must choose a new one.`)) return
+    accountAction.mutate(async () => {
+      const { temporaryPassword } = await usersApi.resetPassword(user.id)
+      setTemporary({ username: user.username, password: temporaryPassword })
+    })
+  }
+  const resetMfa = (user: UserResponse) => {
+    if (!confirm(`Remove MFA from ${user.username}? They will be signed out and their API tokens revoked.`)) return
+    accountAction.mutate(async () => {
+      await usersApi.resetMfa(user.id)
+      setNotice(`MFA removed from ${user.username}. They can set it up again after signing in.`)
+    })
+  }
 
   return (
     <div className="min-h-screen bg-background">
@@ -46,10 +80,23 @@ export function AdminUsersPage() {
           </div>
         </div>
 
+        {error && <p role="alert" className="mb-4 p-3 rounded bg-destructive/10 text-destructive text-sm">{error}</p>}
+        {notice && <p role="status" className="mb-4 p-3 rounded bg-muted text-sm">{notice}</p>}
+        {temporary && (
+          <div role="status" className="mb-4 p-4 rounded border border-border space-y-2 text-sm">
+            <p>Temporary password for <strong>{temporary.username}</strong>. It won't be shown again:</p>
+            <code className="block p-2 bg-muted font-mono">{temporary.password}</code>
+            <div className="flex gap-2">
+              <button className="border rounded px-2 py-1" onClick={() => copyWithAutoClear(temporary.password)}>Copy</button>
+              <button className="border rounded px-2 py-1" onClick={() => setTemporary(null)}>Done</button>
+            </div>
+          </div>
+        )}
+
         {isLoading ? (
           <div className="text-center text-muted-foreground py-8">Loading...</div>
         ) : (
-          <div className="rounded-lg border border-border overflow-hidden">
+          <div className="rounded-lg border border-border overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-muted">
                 <tr>
@@ -81,6 +128,7 @@ export function AdminUsersPage() {
                       }`}>
                         {user.isActive ? 'Active' : 'Inactive'}
                       </span>
+                      {user.lockedUntil && <span className="ml-1 text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Locked</span>}
                     </td>
                     <td className="px-4 py-3 text-muted-foreground text-xs">
                       {user.roleIds.length} role{user.roleIds.length !== 1 ? 's' : ''}
@@ -90,6 +138,16 @@ export function AdminUsersPage() {
                       {user.mfaEnabled && ' + MFA'}
                     </td>
                     <td className="px-4 py-3">
+                      <div className="flex items-center justify-end gap-3 text-xs whitespace-nowrap">
+                      {user.lockedUntil && (
+                        <button className="hover:underline" disabled={accountAction.isPending} onClick={() => unlock(user)}>Unlock</button>
+                      )}
+                      {user.id !== currentUserId && !user.isLdapUser && (
+                        <button className="hover:underline" disabled={accountAction.isPending} onClick={() => resetPassword(user)}>Reset password</button>
+                      )}
+                      {user.id !== currentUserId && user.mfaEnabled && (
+                        <button className="hover:underline" disabled={accountAction.isPending} onClick={() => resetMfa(user)}>Reset MFA</button>
+                      )}
                       <button
                         onClick={() => toggleActiveMutation.mutate({
                           id: user.id,
@@ -100,6 +158,7 @@ export function AdminUsersPage() {
                       >
                         {user.isActive ? <UserX size={16} /> : <UserCheck size={16} />}
                       </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

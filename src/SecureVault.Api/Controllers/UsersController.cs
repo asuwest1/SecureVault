@@ -8,6 +8,7 @@ using SecureVault.Api.Models.Responses;
 using SecureVault.Core.Entities;
 using SecureVault.Core.Enums;
 using SecureVault.Core.Interfaces;
+using SecureVault.Core.Security;
 using SecureVault.Infrastructure.Data;
 
 namespace SecureVault.Api.Controllers;
@@ -32,13 +33,15 @@ public class UsersController : ControllerBase
     [Authorize(Policy = "SuperAdmin")]
     public async Task<IActionResult> List(CancellationToken ct)
     {
+        var now = DateTimeOffset.UtcNow;
         var users = await _db.Users
             .Include(u => u.UserRoles)
             .AsNoTracking()
             .Select(u => new UserResponse(
                 u.Id, u.Username, u.Email, u.IsActive, u.IsSuperAdmin, u.IsLdapUser,
                 u.MfaEnabled, u.CreatedAt,
-                u.UserRoles.Select(ur => ur.RoleId).ToList()))
+                u.UserRoles.Select(ur => ur.RoleId).ToList(),
+                u.LockedUntil > now ? u.LockedUntil : null, u.MustChangePassword))
             .ToListAsync(ct);
 
         return Ok(users);
@@ -74,6 +77,9 @@ public class UsersController : ControllerBase
         var callerId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
         var callerUsername = User.FindFirstValue(ClaimTypes.Name);
         var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
+
+        if (PasswordPolicy.Validate(request.Password) is { } passwordError)
+            return BadRequest(new { error = passwordError });
 
         var user = new User
         {
@@ -161,6 +167,79 @@ public class UsersController : ControllerBase
             HttpContext.Connection.RemoteIpAddress?.ToString());
         await transaction.CommitAsync(ct);
 
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Replaces a local user's password with a temporary one, shown once. The user is signed
+    /// out and must choose a new password at next login. API tokens keep working.
+    /// </summary>
+    [HttpPost("{id:guid}/reset-password")]
+    [Authorize(Policy = "SuperAdmin")]
+    public async Task<IActionResult> ResetPassword(Guid id, CancellationToken ct)
+    {
+        var callerId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        if (callerId == id) return BadRequest(new { error = "Use change password for your own account." });
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var user = await _db.Users.FindAsync([id], ct);
+        if (user == null) return NotFound();
+        if (user.IsLdapUser)
+            return BadRequest(new { error = "This account's password is managed by your directory." });
+
+        var temporaryPassword = PasswordPolicy.GenerateTemporary();
+        user.PasswordHash = _encryption.HashPassword(temporaryPassword);
+        user.MustChangePassword = true;
+        user.FailedAttempts = 0;
+        user.LockedUntil = null;
+        user.UpdatedAt = DateTimeOffset.UtcNow;
+        await InvalidateSessionsAsync(user, ct);
+        await AuditUserAsync(AuditAction.UserPasswordReset, id, ct);
+        await transaction.CommitAsync(ct);
+
+        return Ok(new TemporaryPasswordResponse(temporaryPassword));
+    }
+
+    /// <summary>Clears a lockout. Existing sessions and the password are unchanged.</summary>
+    [HttpPost("{id:guid}/unlock")]
+    [Authorize(Policy = "SuperAdmin")]
+    public async Task<IActionResult> Unlock(Guid id, CancellationToken ct)
+    {
+        var user = await _db.Users.FindAsync([id], ct);
+        if (user == null) return NotFound();
+
+        user.FailedAttempts = 0;
+        user.LockedUntil = null;
+        user.UpdatedAt = DateTimeOffset.UtcNow;
+        await AuditUserAsync(AuditAction.UserUnlocked, id, ct);
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Removes a user's authenticator and recovery codes, for a lost device. Also ends their
+    /// sessions and revokes their API tokens, since the device may be in someone else's hands.
+    /// </summary>
+    [HttpPost("{id:guid}/reset-mfa")]
+    [Authorize(Policy = "SuperAdmin")]
+    public async Task<IActionResult> ResetMfa(Guid id, CancellationToken ct)
+    {
+        var callerId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        if (callerId == id) return BadRequest(new { error = "Another administrator must reset your MFA." });
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var user = await _db.Users.FindAsync([id], ct);
+        if (user == null) return NotFound();
+
+        user.MfaEnabled = false;
+        user.MfaSecretEnc = null;
+        user.MfaLastUsedStep = null;
+        user.UpdatedAt = DateTimeOffset.UtcNow;
+        await _db.MfaRecoveryCodes.Where(c => c.UserId == id).ExecuteDeleteAsync(ct);
+        await _db.ApiTokens.Where(t => t.UserId == id && !t.IsRevoked)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.IsRevoked, true), ct);
+        await InvalidateSessionsAsync(user, ct);
+        await AuditUserAsync(AuditAction.AuthMfaDisabled, id, ct);
+        await transaction.CommitAsync(ct);
         return NoContent();
     }
 
@@ -284,6 +363,11 @@ public class UsersController : ControllerBase
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.IsRevoked, true), ct);
         // API tokens check live account status and roles on every request.
     }
+
+    private Task AuditUserAsync(AuditAction action, Guid targetId, CancellationToken ct) =>
+        _audit.LogAsync(action, Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!),
+            User.FindFirstValue(ClaimTypes.Name), "User", targetId,
+            HttpContext.Connection.RemoteIpAddress?.ToString(), cancellationToken: ct);
 
     private bool IsSuperAdmin() =>
         bool.Parse(User.FindFirstValue("is_super_admin") ?? "false");

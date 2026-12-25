@@ -9,10 +9,10 @@ public record LoginRequest(
 
 public record MfaVerifyRequest(
     [Required] string MfaToken,
-    [Required, StringLength(6, MinimumLength = 6)] string Code
+    [Required, StringLength(32, MinimumLength = 6)] string Code  // TOTP or recovery code
 );
 
 public record ChangePasswordRequest(
-    [Required] string CurrentPassword,
-    [Required, MinLength(12)] string NewPassword
+    [Required, StringLength(256)] string CurrentPassword,
+    [Required] string NewPassword
 );

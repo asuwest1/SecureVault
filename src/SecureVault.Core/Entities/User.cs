@@ -14,6 +14,12 @@ public class User
     public DateTimeOffset? LockedUntil { get; set; }
     public bool MfaEnabled { get; set; }
     public byte[]? MfaSecretEnc { get; set; }
+
+    /// <summary>Time step of the last accepted TOTP code. Codes at or before it are refused.</summary>
+    public long? MfaLastUsedStep { get; set; }
+
+    /// <summary>Set by an administrator's password reset; cleared when the user picks a new one.</summary>
+    public bool MustChangePassword { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 
