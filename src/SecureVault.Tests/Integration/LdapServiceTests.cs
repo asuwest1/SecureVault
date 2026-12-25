@@ -108,7 +108,7 @@ public class LdapServiceTests : IAsyncLifetime
     {
         var settings = new Dictionary<string, string?>
         {
-            ["Auth:Ldap:Host"] = "localhost",
+            ["Auth:Ldap:Host"] = "127.0.0.1",  // "localhost" can mean IPv6, which Docker may not publish
             ["Auth:Ldap:Port"] = _domain.GetMappedPublicPort(636).ToString(),
             ["Auth:Ldap:BaseDn"] = "DC=vault,DC=test",
             ["Auth:Ldap:BindDn"] = "svc-vault@vault.test",
