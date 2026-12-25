@@ -1,100 +1,100 @@
+#Requires -Version 7.2
+#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-    Installs SecureVault as a Windows Service.
+    Installs or updates SecureVault as a Windows service.
 
 .DESCRIPTION
-    Creates the SecureVault service running under the local "SecureVault"
-    virtual service account, lays out C:\ProgramData\SecureVault directories
-    with restrictive ACLs, and registers the service for delayed-auto start.
+    Creates the data folders, the settings file and any missing keys, then registers the
+    service under its own virtual account, NT SERVICE\SecureVault. Safe to run again: existing
+    keys and settings are kept, and the service picks up changed settings.
 
-    Hosting model: IIS reverse-proxy → Kestrel listening on http://127.0.0.1:8080.
-    This script installs the *backend* service only. The IIS site that fronts it
-    is created by install-iis-site.ps1.
+    The service listens on http://127.0.0.1:8080. install-iis-site.ps1 puts HTTPS in front.
 
-.PARAMETER InstallDir
-    Where the published API binaries (SecureVault.Api.dll + deps) live.
-    Default: C:\Program Files\SecureVault
+.PARAMETER HostName
+    The name people will use, for example vault.example.com. Needed the first time.
+
+.PARAMETER SqlServer
+    The SQL Server to use when creating the settings file.
 #>
-
 [CmdletBinding()]
 param(
-    [string]$ServiceName  = 'SecureVault',
-    [string]$DisplayName  = 'SecureVault API',
-    [string]$InstallDir   = 'C:\Program Files\SecureVault',
-    [string]$DataDir      = 'C:\ProgramData\SecureVault',
-    [string]$EnvFile      = 'C:\ProgramData\SecureVault\securevault.env'
+    [string]$HostName,
+    [string]$SqlServer   = 'localhost',
+    [string]$ServiceName = 'SecureVault',
+    [string]$InstallDir  = 'C:\Program Files\SecureVault',
+    [string]$DataDir     = 'C:\ProgramData\SecureVault'
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')) {
-    throw "This script must be run from an elevated PowerShell prompt (Run as Administrator)."
+function Invoke-Checked([string]$Program, [string[]]$Arguments) {
+    $output = & $Program @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$Program $($Arguments[0]) failed ($LASTEXITCODE): $output" }
 }
 
-# ─── 1. Directory layout ───────────────────────────────────────────────────────
-$secretsDir = Join-Path $DataDir 'secrets'
-$logsDir    = Join-Path $DataDir 'logs'
-$keyringDir = Join-Path $DataDir 'keyring'
-$backupsDir = Join-Path $DataDir 'backups'
-foreach ($d in @($DataDir, $secretsDir, $logsDir, $keyringDir, $backupsDir, $InstallDir)) {
-    New-Item -ItemType Directory -Force -Path $d | Out-Null
+$dll     = Join-Path $InstallDir 'SecureVault.Api.dll'
+$envFile = Join-Path $DataDir 'securevault.env'
+$secrets = Join-Path $DataDir 'secrets'
+$account = "NT SERVICE\$ServiceName"
+$dotnet  = (Get-Command dotnet).Source
+if (-not (Test-Path -LiteralPath $dll)) { throw "$dll not found. Copy the published application there first." }
+
+# --- 1. Folders and settings ----------------------------------------------------
+foreach ($name in 'secrets', 'logs', 'backups') {
+    New-Item -ItemType Directory -Force -Path (Join-Path $DataDir $name) | Out-Null
+}
+# Before anything secret is written there
+Invoke-Checked icacls.exe @($DataDir, '/inheritance:r', '/grant:r', 'BUILTIN\Administrators:(OI)(CI)F', 'NT AUTHORITY\SYSTEM:(OI)(CI)F')
+
+if (-not (Test-Path -LiteralPath $envFile)) {
+    if (-not $HostName) { throw 'Give -HostName the first time, for example -HostName vault.example.com' }
+    (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'securevault.env.example') -Raw).
+        Replace('vault.example.com', $HostName).
+        Replace('Server=localhost;', "Server=$SqlServer;").
+        Replace('SECUREVAULT_DB_SERVER=localhost', "SECUREVAULT_DB_SERVER=$SqlServer") |
+        Set-Content -LiteralPath $envFile -NoNewline
+    Write-Host "Created $envFile"
 }
 
-# ─── 2. Service account & ACLs ─────────────────────────────────────────────────
-# Use the virtual service SID "NT SERVICE\<service name>" — created automatically
-# when the service is registered with `sc.exe create ... obj= "NT SERVICE\<name>"`.
-$svcSid = "NT SERVICE\$ServiceName"
-
-Write-Host "Applying ACLs to $DataDir ..."
-# Install dir: service reads only.
-& icacls.exe $InstallDir /inheritance:r `
-    /grant:r "BUILTIN\Administrators:(OI)(CI)F" "NT AUTHORITY\SYSTEM:(OI)(CI)F" "$svcSid:(OI)(CI)RX" `
-    /remove "Users" "Authenticated Users" | Out-Null
-
-# Data dir: service has full control on logs/keyring, read-only on secrets.
-& icacls.exe $DataDir /inheritance:r `
-    /grant:r "BUILTIN\Administrators:(OI)(CI)F" "NT AUTHORITY\SYSTEM:(OI)(CI)F" | Out-Null
-& icacls.exe $logsDir    /grant:r "$svcSid:(OI)(CI)M" | Out-Null
-& icacls.exe $keyringDir /grant:r "$svcSid:(OI)(CI)M" | Out-Null
-& icacls.exe $backupsDir /grant:r "$svcSid:(OI)(CI)M" | Out-Null
-# Secrets: READ-ONLY for service, no inheritance, no Users.
-& icacls.exe $secretsDir /inheritance:r `
-    /grant:r "BUILTIN\Administrators:(OI)(CI)F" "NT AUTHORITY\SYSTEM:(OI)(CI)F" "$svcSid:(OI)(CI)R" `
-    /remove "Users" "Authenticated Users" | Out-Null
-
-# ─── 3. Create/refresh service ────────────────────────────────────────────────
-$dotnet = (Get-Command dotnet -ErrorAction Stop).Source
-$dll    = Join-Path $InstallDir 'SecureVault.Api.dll'
-if (-not (Test-Path -LiteralPath $dll)) {
-    Write-Warning "$dll not found. Publish the API to $InstallDir before starting the service."
+# --- 2. Keys. Existing ones are never replaced. ---------------------------------
+$mek = Join-Path $secrets 'securevault-mek.bin'
+if (-not (Test-Path -LiteralPath $mek)) {
+    [IO.File]::WriteAllBytes($mek, [Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+    Write-Host "Created $mek"
+}
+$jwt = Join-Path $secrets 'jwt-signing.pem'
+if (-not (Test-Path -LiteralPath $jwt)) {
+    $rsa = [Security.Cryptography.RSA]::Create(3072)
+    [IO.File]::WriteAllText($jwt, [string]::new([Security.Cryptography.PemEncoding]::Write('PRIVATE KEY', $rsa.ExportPkcs8PrivateKey())))
+    Write-Host "Created $jwt"
+}
+$passphrase = Join-Path $secrets 'backup-passphrase.txt'
+if (-not (Test-Path -LiteralPath $passphrase)) {
+    [IO.File]::WriteAllText($passphrase, [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)))
+    Write-Warning "Created $passphrase. Backups cannot be restored without it: keep a copy somewhere other than this server."
 }
 
+# --- 3. Service -----------------------------------------------------------------
+$command = "`"$dotnet`" `"$dll`""
 if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
-    Write-Host "Stopping existing $ServiceName service ..."
-    Stop-Service -Name $ServiceName -ErrorAction SilentlyContinue
-    & sc.exe delete $ServiceName | Out-Null
-    Start-Sleep -Seconds 2
-}
-
-# binPath quoting matters: use the call operator and let PS quote each arg.
-$binPath = "`"$dotnet`" `"$dll`""
-& sc.exe create $ServiceName binPath= "$binPath" start= delayed-auto obj= "$svcSid" DisplayName= "$DisplayName" | Out-Null
-& sc.exe description $ServiceName "SecureVault on-premises secrets management API" | Out-Null
-& sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/10000/restart/30000 | Out-Null
-
-# Environment variables (read by ASP.NET Core): set on the service via the registry
-# Environment value, populated from the env file.
-if (Test-Path -LiteralPath $EnvFile) {
-    $envBlock = (Get-Content -LiteralPath $EnvFile | Where-Object { $_ -and $_ -notmatch '^\s*#' })
-    $regPath  = "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName"
-    New-ItemProperty -Path $regPath -Name Environment -PropertyType MultiString -Value $envBlock -Force | Out-Null
-    Write-Host "Loaded $($envBlock.Count) environment variables from $EnvFile into the service."
+    Stop-Service -Name $ServiceName
+    Invoke-Checked sc.exe @('config', $ServiceName, 'binPath=', $command, 'start=', 'delayed-auto', 'obj=', $account)
 } else {
-    Write-Warning "Env file $EnvFile not found — service will start without environment overrides."
+    Invoke-Checked sc.exe @('create', $ServiceName, 'binPath=', $command, 'start=', 'delayed-auto', 'obj=', $account, 'DisplayName=', 'SecureVault')
 }
+Invoke-Checked sc.exe @('description', $ServiceName, 'SecureVault secrets management')
+Invoke-Checked sc.exe @('failure', $ServiceName, 'reset=', '86400', 'actions=', 'restart/5000/restart/10000/restart/30000')
 
-Write-Host ""
-Write-Host "Service '$ServiceName' installed."
-Write-Host "Start with:  Start-Service $ServiceName"
-Write-Host "Logs:        Get-EventLog -LogName Application -Source $ServiceName -Newest 50"
+$settings = @(Get-Content -LiteralPath $envFile | Where-Object { $_ -match '^\s*[^#\s].*=' })
+New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName" -Name Environment -PropertyType MultiString -Value $settings -Force | Out-Null
+
+# --- 4. Permissions. The account exists only once the service does. --------------
+Invoke-Checked icacls.exe @($InstallDir, '/inheritance:r', '/grant:r', 'BUILTIN\Administrators:(OI)(CI)F', 'NT AUTHORITY\SYSTEM:(OI)(CI)F', "${account}:(OI)(CI)RX")
+Invoke-Checked icacls.exe @($secrets, '/grant:r', "${account}:(OI)(CI)R")
+Invoke-Checked icacls.exe @((Join-Path $DataDir 'logs'), '/grant:r', "${account}:(OI)(CI)M")
+# The service has no use for this one
+Invoke-Checked icacls.exe @($passphrase, '/inheritance:r', '/grant:r', 'BUILTIN\Administrators:F', 'NT AUTHORITY\SYSTEM:F')
+
+Write-Host "Service '$ServiceName' installed. Set up the database, then: Start-Service $ServiceName"

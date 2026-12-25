@@ -1,14 +1,15 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiRequest, authApi, errorMessage } from '@/api'
+import { apiRequest, authApi, errorMessage, type ApiTokenScope } from '@/api'
 import { CreateTokenForm } from '@/components/CreateTokenForm'
 import { ChangePasswordForm } from '@/components/ChangePasswordForm'
 import { MfaSetup } from '@/components/MfaSetup'
 import { RecoveryCodes } from '@/components/RecoveryCodes'
 import { useAuthStore } from '@/stores/authStore'
 
-interface Token { id: string; name: string; isRevoked: boolean; expiresAt?: string }
+interface Token { id: string; name: string; isRevoked: boolean; scope: ApiTokenScope; expiresAt: string }
+const scopes: Record<ApiTokenScope, string> = { Read: 'read', ReadWrite: 'read and change', Admin: 'everything' }
 interface Profile { mfaEnabled: boolean; isLdapUser: boolean }
 
 export function AccountSecurityPage() {
@@ -72,7 +73,7 @@ export function AccountSecurityPage() {
     {tokens.isError && <p role="alert">Unable to load tokens.</p>}
     {tokens.data?.length === 0 && <p>No API tokens.</p>}
     {tokens.data?.map(t => <div key={t.id} className="flex justify-between border rounded p-3">
-      <span>{t.name}{t.isRevoked ? ' — revoked' : t.expiresAt && ` — ${new Date(t.expiresAt) < new Date() ? 'expired' : 'expires'} ${new Date(t.expiresAt).toLocaleDateString()}`}</span>
+      <span>{t.name} ({scopes[t.scope]}){t.isRevoked ? ' — revoked' : ` — ${new Date(t.expiresAt) < new Date() ? 'expired' : 'expires'} ${new Date(t.expiresAt).toLocaleDateString()}`}</span>
       {!t.isRevoked && <button disabled={busy} onClick={() => revoke(t.id)}>Revoke</button>}
     </div>)}
   </main>

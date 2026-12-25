@@ -1,137 +1,105 @@
+#Requires -Version 7.2
 <#
 .SYNOPSIS
-    Creates an encrypted, integrity-verified backup of the SecureVault database
-    and Master Encryption Key (MEK) file.
+    Creates an encrypted backup of the SecureVault database and master key.
 
 .DESCRIPTION
-    Backs up the database with SQL Server's BACKUP DATABASE (COPY_ONLY, CHECKSUM),
-    bundles it with the MEK file, encrypts the archive with AES-256-GCM via .NET,
-    and writes an HMAC-SHA256 sidecar for tamper detection.
+    Bundles a SQL Server backup with the master key and encrypts both with AES-256-GCM, using a
+    key derived from the backup passphrase. Reads the result back to check it, then deletes
+    backups older than -RetentionDays.
 
-    SECURITY NOTES:
-      - The backup passphrase must be stored on a DIFFERENT volume from the MEK
-        and the database.
-      - Authenticated encryption (AES-256-GCM) provides confidentiality + integrity
-        in one primitive.
-      - Old backups are purged after $RetentionDays.
+    SQL Server must be on this computer. Run as an administrator or as SYSTEM.
 
-.PARAMETER BackupDir
-    Directory where the .svbk file is written. Default: C:\ProgramData\SecureVault\backups
+    Keep the passphrase, and copies of the backups, somewhere other than this server.
 
 .EXAMPLE
-    .\backup.ps1
     .\backup.ps1 -BackupDir 'D:\Backups\SecureVault' -RetentionDays 90
 #>
-
 [CmdletBinding()]
 param(
-    [string]$BackupDir       = $env:SECUREVAULT_BACKUP_DIR        ?? 'C:\ProgramData\SecureVault\backups',
-    [string]$MekFile         = $env:SECUREVAULT_KEY_FILE          ?? 'C:\ProgramData\SecureVault\secrets\securevault-mek.bin',
-    [string]$PassphraseFile  = $env:SECUREVAULT_BACKUP_PASSPHRASE ?? 'C:\ProgramData\SecureVault\secrets\backup-passphrase.txt',
-    [string]$SqlServer       = $env:SECUREVAULT_DB_SERVER         ?? 'localhost',
-    [string]$Database        = $env:SECUREVAULT_DB_NAME           ?? 'securevault',
-    [int]$RetentionDays      = [int]($env:SECUREVAULT_BACKUP_RETENTION_DAYS ?? 30)
+    [string]$BackupDir      = $env:SECUREVAULT_BACKUP_DIR        ?? 'C:\ProgramData\SecureVault\backups',
+    [string]$MekFile        = $env:SECUREVAULT_KEY_FILE          ?? 'C:\ProgramData\SecureVault\secrets\securevault-mek.bin',
+    [string]$PassphraseFile = $env:SECUREVAULT_BACKUP_PASSPHRASE ?? 'C:\ProgramData\SecureVault\secrets\backup-passphrase.txt',
+    [string]$SqlServer      = $env:SECUREVAULT_DB_SERVER         ?? 'localhost',
+    [string]$Database       = $env:SECUREVAULT_DB_NAME           ?? 'securevault',
+    [int]$RetentionDays     = [int]($env:SECUREVAULT_BACKUP_RETENTION_DAYS ?? 30)
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-function Write-Stamp([string]$Message) {
-    Write-Host ("[{0:HH:mm:ss}] {1}" -f (Get-Date).ToUniversalTime(), $Message)
+function Write-Stamp([string]$Message) { Write-Host ('[{0:HH:mm:ss}] {1}' -f [DateTime]::UtcNow, $Message) }
+
+function Invoke-Sql([string]$Query) {
+    $output = & sqlcmd -S $SqlServer -E -C -b -h -1 -W -w 8000 -Q "SET NOCOUNT ON; $Query"
+    if ($LASTEXITCODE -ne 0) { throw "SQL Server refused: $output" }
+    return $output
 }
 
-# ─── Pre-flight ────────────────────────────────────────────────────────────────
-if (-not (Test-Path -LiteralPath $MekFile))        { throw "MEK file not found: $MekFile" }
-if (-not (Test-Path -LiteralPath $PassphraseFile)) { throw "Backup passphrase file not found: $PassphraseFile" }
-$mekBytes = [System.IO.File]::ReadAllBytes($MekFile)
-if ($mekBytes.Length -ne 32) { throw "MEK file must be exactly 32 bytes, found $($mekBytes.Length)" }
+if ($Database -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { throw "Invalid database name: $Database" }
+$mek = [IO.File]::ReadAllBytes($MekFile)
+if ($mek.Length -ne 32) { throw "$MekFile must be exactly 32 bytes, found $($mek.Length)" }
+$passphrase = [IO.File]::ReadAllText($PassphraseFile).Trim()
+if ($passphrase.Length -lt 16) { throw "The passphrase in $PassphraseFile is too short." }
 
 New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
-
-$timestamp  = (Get-Date).ToUniversalTime().ToString("yyyyMMddTHHmmssZ")
-$backupName = "securevault-backup-$timestamp"
-$workDir    = Join-Path ([System.IO.Path]::GetTempPath()) ("svbk-" + [guid]::NewGuid())
-New-Item -ItemType Directory -Force -Path $workDir | Out-Null
+$name    = 'securevault-backup-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
+$workDir = Join-Path $BackupDir ('.work-' + [guid]::NewGuid())   # Inherits the folder's permissions, unlike TEMP
+# SQL Server writes this file itself, so it has to be somewhere its own account can write
+$bakFile = Join-Path (Invoke-Sql "SELECT CAST(SERVERPROPERTY('InstanceDefaultBackupPath') AS nvarchar(260))").Trim() "$name.bak"
 
 try {
-    Write-Stamp "Starting SecureVault backup: $backupName"
+    $bundle = New-Item -ItemType Directory -Force -Path (Join-Path $workDir 'bundle')
+    Write-Stamp "Backing up database $Database"
+    # No COMPRESSION: SQL Server Express does not have it, and the bundle is zipped anyway
+    Invoke-Sql "BACKUP DATABASE [$Database] TO DISK = N'$bakFile' WITH COPY_ONLY, CHECKSUM, INIT, FORMAT;" | Out-Null
+    Move-Item -LiteralPath $bakFile -Destination (Join-Path $bundle 'database.bak')
+    [IO.File]::WriteAllBytes((Join-Path $bundle 'securevault-mek.bin'), $mek)
+    [ordered]@{
+        backup_name         = $name
+        created_at          = [DateTime]::UtcNow.ToString('o')
+        db_checksum_sha256  = (Get-FileHash -LiteralPath (Join-Path $bundle 'database.bak')).Hash
+        mek_checksum_sha256 = (Get-FileHash -LiteralPath (Join-Path $bundle 'securevault-mek.bin')).Hash
+    } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $bundle 'manifest.json')
 
-    # ─── 1. SQL Server BACKUP DATABASE (COPY_ONLY, CHECKSUM) ───────────────────
-    $bakFile = Join-Path $workDir 'database.bak'
-    Write-Stamp "Backing up database $Database from $SqlServer ..."
-    $bakSql = "BACKUP DATABASE [$Database] TO DISK = N'$bakFile' WITH COPY_ONLY, CHECKSUM, INIT, FORMAT, COMPRESSION;"
-    & sqlcmd -S $SqlServer -E -b -Q $bakSql
-    if ($LASTEXITCODE -ne 0) { throw "sqlcmd BACKUP DATABASE failed (exit $LASTEXITCODE)" }
+    $zip = Join-Path $workDir 'bundle.zip'
+    [IO.Compression.ZipFile]::CreateFromDirectory($bundle, $zip)
+    if ((Get-Item -LiteralPath $zip).Length -gt 2000000000) { throw 'The backup is larger than 2 GB, which this format cannot hold.' }
 
-    # ─── 2. Copy MEK file ──────────────────────────────────────────────────────
-    Copy-Item -LiteralPath $MekFile -Destination (Join-Path $workDir 'securevault-mek.bin')
-
-    # ─── 3. Manifest with checksums ────────────────────────────────────────────
-    $dbHash  = (Get-FileHash -LiteralPath $bakFile                                  -Algorithm SHA256).Hash.ToLower()
-    $mekHash = (Get-FileHash -LiteralPath (Join-Path $workDir 'securevault-mek.bin') -Algorithm SHA256).Hash.ToLower()
-    $manifest = [ordered]@{
-        backup_name         = $backupName
-        created_at          = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-        db_checksum_sha256  = $dbHash
-        mek_checksum_sha256 = $mekHash
-        securevault_version = $env:SECUREVAULT_VERSION ?? 'unknown'
-    }
-    $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $workDir 'manifest.json') -Encoding UTF8
-
-    # ─── 4. Zip and encrypt with AES-256-GCM ───────────────────────────────────
-    $zipPath = Join-Path $workDir 'bundle.zip'
-    Compress-Archive -Path (Join-Path $workDir '*') -DestinationPath $zipPath -Force
-    $plainBytes = [System.IO.File]::ReadAllBytes($zipPath)
-
-    # Derive a 32-byte key from the passphrase via PBKDF2-SHA256 (600k iterations).
-    $passphrase = (Get-Content -LiteralPath $PassphraseFile -Raw).Trim()
-    $salt       = New-Object byte[] 16
-    [System.Security.Cryptography.RandomNumberGenerator]::Fill($salt)
+    # Container: "SVBK" | version 1 | iterations (4, big-endian) | salt (16) | nonce (12) | tag (16) | ciphertext
+    Write-Stamp 'Encrypting'
     $iterations = 600000
-    $kdf = New-Object System.Security.Cryptography.Rfc2898DeriveBytes($passphrase, $salt, $iterations, [System.Security.Cryptography.HashAlgorithmName]::SHA256)
-    try { $key = $kdf.GetBytes(32) } finally { $kdf.Dispose() }
+    $plain  = [IO.File]::ReadAllBytes($zip)
+    $salt   = [Security.Cryptography.RandomNumberGenerator]::GetBytes(16)
+    $nonce  = [Security.Cryptography.RandomNumberGenerator]::GetBytes(12)
+    $tag    = [byte[]]::new(16)
+    $cipher = [byte[]]::new($plain.Length)
+    $key    = [Security.Cryptography.Rfc2898DeriveBytes]::Pbkdf2($passphrase, $salt, $iterations, [Security.Cryptography.HashAlgorithmName]::SHA256, 32)
+    $gcm    = [Security.Cryptography.AesGcm]::new($key)
+    try { $gcm.Encrypt($nonce, $plain, $cipher, $tag) } finally { $gcm.Dispose(); [Array]::Clear($key) }
 
-    $nonce  = New-Object byte[] 12
-    [System.Security.Cryptography.RandomNumberGenerator]::Fill($nonce)
-    $cipher = New-Object byte[] $plainBytes.Length
-    $tag    = New-Object byte[] 16
-    $gcm = New-Object System.Security.Cryptography.AesGcm($key, 16)
-    try { $gcm.Encrypt($nonce, $plainBytes, $cipher, $tag) } finally { $gcm.Dispose() }
-    [System.Security.Cryptography.CryptographicOperations]::ZeroMemory($key)
-
-    # Container format (binary):
-    #   magic "SVBK"(4) | ver(1)=1 | iterations(4 BE) | salt(16) | nonce(12) | tag(16) | ciphertext(N)
-    $backupFile = Join-Path $BackupDir "$backupName.svbk"
-    $iterBytes  = [System.BitConverter]::GetBytes([int]$iterations)
-    if ([System.BitConverter]::IsLittleEndian) { [Array]::Reverse($iterBytes) }
-    $magic = [System.Text.Encoding]::ASCII.GetBytes('SVBK')
-
-    $fs = [System.IO.File]::Open($backupFile, 'Create')
+    $count = [BitConverter]::GetBytes([int]$iterations)
+    [Array]::Reverse($count)
+    $partial = Join-Path $workDir "$name.svbk"
+    $stream = [IO.File]::Create($partial)
     try {
-        $fs.Write($magic, 0, $magic.Length)
-        $fs.WriteByte(1)
-        $fs.Write($iterBytes, 0, 4)
-        $fs.Write($salt,   0, $salt.Length)
-        $fs.Write($nonce,  0, $nonce.Length)
-        $fs.Write($tag,    0, $tag.Length)
-        $fs.Write($cipher, 0, $cipher.Length)
-    } finally { $fs.Dispose() }
+        foreach ($part in [Text.Encoding]::ASCII.GetBytes('SVBK'), [byte[]]@(1), $count, $salt, $nonce, $tag, $cipher) {
+            $stream.Write([byte[]]$part, 0, $part.Length)
+        }
+        $stream.Flush($true)
+    } finally { $stream.Dispose() }
 
-    Write-Stamp ("Encrypted backup written: {0} ({1:N0} bytes)" -f $backupFile, (Get-Item $backupFile).Length)
+    Write-Stamp 'Checking'
+    & (Join-Path $PSScriptRoot 'restore.ps1') -BackupFile $partial -PassphraseFile $PassphraseFile -VerifyOnly
+    $backupFile = Join-Path $BackupDir "$name.svbk"
+    Move-Item -LiteralPath $partial -Destination $backupFile
 
-    # ─── 5. Round-trip verify integrity ────────────────────────────────────────
-    Write-Stamp "Verifying backup integrity..."
-    & "$PSScriptRoot\restore.ps1" -BackupFile $backupFile -VerifyOnly -PassphraseFile $PassphraseFile | Out-Null
-    Write-Stamp "Integrity verified."
-
-    # ─── 6. Purge old backups ──────────────────────────────────────────────────
     Get-ChildItem -LiteralPath $BackupDir -Filter 'securevault-backup-*.svbk' |
-        Where-Object { $_.LastWriteTimeUtc -lt (Get-Date).ToUniversalTime().AddDays(-$RetentionDays) } |
-        Remove-Item -Force
-    Write-Stamp "Old backups older than $RetentionDays days purged."
-
+        Where-Object LastWriteTimeUtc -LT ([DateTime]::UtcNow.AddDays(-$RetentionDays)) | Remove-Item -Force
     Write-Stamp "Backup complete: $backupFile"
 }
 finally {
-    Remove-Item -Recurse -Force -LiteralPath $workDir -ErrorAction SilentlyContinue
+    [Array]::Clear($mek)
+    Remove-Item -LiteralPath $bakFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue
 }

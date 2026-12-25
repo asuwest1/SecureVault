@@ -1,0 +1,173 @@
+name: Windows Install
+
+# Follows INSTALL.md on a real Windows Server: service, SQL Server Express, IIS with HTTPS,
+# backup, restore and key rotation. Nothing here is mocked.
+on:
+  push:
+    branches: [main, "feature/**", "hotfix/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-install-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: Install on Windows Server
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Prerequisites (IIS, URL Rewrite, ARR, SQL Server Express)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-WindowsFeature Web-Server -IncludeManagementTools | Out-Null
+          choco install urlrewrite iis-arr -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'IIS modules failed to install' }
+          choco install sql-server-express -y --no-progress -o -ia "'/IACCEPTSQLSERVERLICENSETERMS /Q /ACTION=install /INSTANCEID=MSSQLSERVER /INSTANCENAME=MSSQLSERVER /FEATURES=SQLEngine /SQLSYSADMINACCOUNTS=BUILTIN\Administrators /UPDATEENABLED=FALSE'"
+          if ($LASTEXITCODE -ne 0) { throw 'SQL Server failed to install' }
+          sqlcmd -S localhost -E -C -b -Q "SELECT @@VERSION"
+          if ($LASTEXITCODE -ne 0) { throw 'SQL Server is not answering' }
+
+      - name: Build
+        run: |
+          dotnet publish src\SecureVault.Api\SecureVault.Api.csproj -c Release -o publish
+          if ($LASTEXITCODE -ne 0) { throw 'publish failed' }
+          Copy-Item -Recurse scripts publish\scripts
+          New-Item -ItemType Directory -Force 'C:\Program Files\SecureVault' | Out-Null
+          Copy-Item -Recurse -Force publish\* 'C:\Program Files\SecureVault\'
+          if (-not (Test-Path 'C:\Program Files\SecureVault\wwwroot\index.html')) { throw 'The web pages were not published' }
+
+      - name: Install the service and database
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cd 'C:\Program Files\SecureVault\scripts'
+          .\install-windows-service.ps1 -HostName vault.test
+          .\securevault-admin.ps1 migrate
+          sqlcmd -S localhost -E -C -b -i db-setup.sql -v DbName="securevault" AppLogin="NT SERVICE\SecureVault" AppPassword="unused"
+          if ($LASTEXITCODE -ne 0) { throw 'db-setup.sql failed' }
+          Start-Service SecureVault
+          Invoke-RestMethod http://localhost:8080/api/v1/setup/status -MaximumRetryCount 15 -RetryIntervalSec 2
+
+      - name: Install the HTTPS site
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cert = New-SelfSignedCertificate -DnsName vault.test -CertStoreLocation Cert:\LocalMachine\My
+          Export-Certificate -Cert $cert -FilePath "$env:TEMP\vault.cer" | Out-Null
+          Import-Certificate -FilePath "$env:TEMP\vault.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`n127.0.0.1 vault.test"
+          cd 'C:\Program Files\SecureVault\scripts'
+          .\install-iis-site.ps1 -CertThumbprint $cert.Thumbprint -HostName vault.test
+          .\install-iis-site.ps1 -CertThumbprint $cert.Thumbprint -HostName vault.test   # Safe to repeat
+
+          $page = Invoke-WebRequest https://vault.test/ -MaximumRetryCount 10 -RetryIntervalSec 2
+          if ($page.Content -notmatch '<div id="root">') { throw 'The site did not serve the application' }
+          foreach ($name in 'Strict-Transport-Security', 'Content-Security-Policy', 'X-Frame-Options') {
+              if (-not $page.Headers[$name]) { throw "Missing header $name" }
+          }
+          if ($page.Headers['Server'] -match 'IIS') { throw 'The server names itself' }
+          $redirect = Invoke-WebRequest http://vault.test/ -MaximumRedirection 0 -SkipHttpErrorCheck -ErrorAction SilentlyContinue
+          if ("$($redirect.Headers.Location)" -ne 'https://vault.test/') { throw "HTTP was not redirected: $($redirect.StatusCode) $($redirect.Headers.Location)" }
+
+      - name: Use it, back up, restore and rotate the key
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $api = 'https://vault.test/api/v1'
+          function Send($Method, $Path, $Body) {
+              $json = if ($Body) { $Body | ConvertTo-Json }
+              Invoke-RestMethod "$api$Path" -Method $Method -Headers $script:auth -Body $json -ContentType 'application/json'
+          }
+          function Connect-Vault {
+              Invoke-RestMethod "$api/setup/status" -MaximumRetryCount 15 -RetryIntervalSec 2 | Out-Null
+              $script:auth = @{}
+              $login = Send Post '/auth/login' @{ username = 'admin'; password = 'Windows-Test-1!' }
+              $script:auth = @{ Authorization = "Bearer $($login.accessToken)" }
+          }
+          function Assert-Vault([string]$Value) {
+              Connect-Vault
+              $actual = (Send Get "/secrets/$id/value").value
+              if ($actual -cne $Value) { throw "Expected the secret to be '$Value', not '$actual'" }
+              $check = Send Get '/audit/verify'
+              if (-not $check.valid -or $check.unprotected -ne 0) { throw "Audit log: $($check | ConvertTo-Json)" }
+          }
+          cd 'C:\Program Files\SecureVault\scripts'
+
+          $script:auth = @{}
+          Send Post '/setup/initialize' @{ adminUsername = 'admin'; adminEmail = 'admin@vault.test'; adminPassword = 'Windows-Test-1!' } | Out-Null
+          Connect-Vault
+          $folder = @(Send Get '/folders')[0].id
+          $id = (Send Post '/secrets' @{ name = 'router'; value = 'before-backup'; notes = 'rack 4'; type = 1; folderId = $folder }).id
+          Assert-Vault 'before-backup'
+          $ip = (Send Get '/audit?pageSize=1').items[0].ipAddress
+          if ($ip -notin '127.0.0.1', '::1') { throw "The audit log recorded the wrong address: $ip" }
+
+          Write-Host '--- Nightly backup, as a scheduled task running as SYSTEM'
+          $action = New-ScheduledTaskAction -Execute (Get-Command pwsh).Source -Argument '-NoProfile -File "C:\Program Files\SecureVault\scripts\backup.ps1"'
+          Register-ScheduledTask -TaskName 'SecureVault backup' -Action $action -Trigger (New-ScheduledTaskTrigger -Daily -At 2am) -User 'SYSTEM' -RunLevel Highest | Out-Null
+          Start-ScheduledTask -TaskName 'SecureVault backup'
+          $deadline = (Get-Date).AddMinutes(3)
+          do { Start-Sleep 3; $task = Get-ScheduledTask 'SecureVault backup' } while ($task.State -eq 'Running' -and (Get-Date) -lt $deadline)
+          $result = ($task | Get-ScheduledTaskInfo).LastTaskResult
+          $backups = 'C:\ProgramData\SecureVault\backups'
+          if ($result -ne 0) { .\backup.ps1; throw "The backup worked for an administrator but not for SYSTEM ($result)" }
+          $backup = @(Get-ChildItem $backups)
+          if ($backup.Count -ne 1 -or $backup[0].Extension -ne '.svbk') { throw "Unexpected files: $($backup.Name)" }
+
+          Write-Host '--- Restore'
+          Send Put "/secrets/$id" @{ value = 'after-backup' } | Out-Null
+          Assert-Vault 'after-backup'
+          Stop-Service SecureVault
+          .\restore.ps1 -BackupFile $backup[0].FullName -Force
+          Start-Service SecureVault
+          Assert-Vault 'before-backup'
+
+          Write-Host '--- Damaged backup is refused'
+          $bytes = [IO.File]::ReadAllBytes($backup[0].FullName); $bytes[-1] = $bytes[-1] -bxor 1
+          [IO.File]::WriteAllBytes("$env:TEMP\damaged.svbk", $bytes)
+          $refused = $false
+          try { .\restore.ps1 -BackupFile "$env:TEMP\damaged.svbk" -VerifyOnly } catch { $refused = $true }
+          if (-not $refused) { throw 'A damaged backup was accepted' }
+
+          Write-Host '--- Key rotation'
+          $key = 'C:\ProgramData\SecureVault\secrets\securevault-mek.bin'
+          $before = (Get-FileHash $key).Hash
+          .\securevault-admin.ps1 rotate-key
+          if ((Get-FileHash $key).Hash -eq $before) { throw 'The key file did not change' }
+          Assert-Vault 'before-backup'
+
+          Write-Host '--- Update: run the installer again'
+          .\install-windows-service.ps1
+          .\securevault-admin.ps1 migrate
+          Start-Service SecureVault
+          Assert-Vault 'before-backup'
+
+          Write-Host '--- Permissions and logs'
+          $acl = (icacls $key) -join "`n"
+          if ($acl -match 'Users|Everyone' -or $acl -notmatch 'NT SERVICE\\SecureVault:\(?[^\n]*\(?R') { throw "Wrong permissions on the key: $acl" }
+          $logs = Get-ChildItem C:\ProgramData\SecureVault\logs -Filter *.log
+          if (-not $logs) { throw 'No log file' }
+          if (Select-String -Path $logs.FullName -Pattern 'before-backup', 'Windows-Test-1' -SimpleMatch) { throw 'A secret is in the log' }
+
+      - name: Logs, if something failed
+        if: failure()
+        run: |
+          Get-ChildItem C:\ProgramData\SecureVault\logs -ErrorAction SilentlyContinue | Get-Content -Tail 60
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2; StartTime = (Get-Date).AddMinutes(-40) } -MaxEvents 8 -ErrorAction SilentlyContinue | Format-List TimeCreated, ProviderName, Message
+          Get-ChildItem C:\inetpub\logs\LogFiles -Recurse -Filter *.log -ErrorAction SilentlyContinue | Get-Content -Tail 10

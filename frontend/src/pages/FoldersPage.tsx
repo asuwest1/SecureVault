@@ -1,25 +1,19 @@
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { foldersApi, rolesApi, type FolderNode } from '@/api'
+import { foldersApi, rolesApi } from '@/api'
 import { ErrorBanner } from '@/components/ErrorBanner'
 import { PermissionEditor } from '@/components/PermissionEditor'
 import { useSave } from '@/hooks/useSave'
+import { flattenFolders } from '@/utils/folders'
 
-interface FlatFolder extends FolderNode { path: string }
-function flatten(nodes: FolderNode[], parent = ''): FlatFolder[] {
-  return nodes.flatMap(n => {
-    const path = parent ? `${parent} / ${n.name}` : n.name
-    return [{ ...n, path }, ...flatten(n.children, path)]
-  })
-}
 const inputClass = 'border border-input rounded p-2 bg-background text-sm'
 
 export function FoldersPage() {
   const tree = useQuery({ queryKey: ['folders'], queryFn: () => foldersApi.list() })
   const [selectedId, setSelectedId] = useState<string>()
   const { save, busy, error, clearError } = useSave('folders')
-  const folders = flatten(tree.data ?? [])
+  const folders = flattenFolders(tree.data ?? [])
   const selected = folders.find(f => f.id === selectedId)
 
   const create = (event: FormEvent<HTMLFormElement>, parentFolderId?: string) => {

@@ -790,6 +790,22 @@ public class SecurityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task LoginLimit_CannotBeAvoidedWithAMadeUpAddress()
+    {
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i < 12; i++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/login")
+            {
+                Content = JsonContent.Create(new { Username = "nobody", Password = "wrong" })
+            };
+            request.Headers.Add("X-Real-IP", $"10.0.0.{i}");
+            statuses.Add((await Client.SendAsync(request)).StatusCode);
+        }
+        statuses.Should().Contain(HttpStatusCode.TooManyRequests);
+    }
+
+    [Fact]
     public async Task MasterKeyRotation_KeepsEverythingReadable_AndCanBeResumed()
     {
         var admin = await SetupAndLoginAsync();

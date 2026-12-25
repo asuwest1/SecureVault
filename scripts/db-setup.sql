@@ -1,16 +1,13 @@
 -- SecureVault Database Setup (Microsoft SQL Server)
 -- Run as a sysadmin login (e.g. sa) against the SecureVault database.
 --
--- Expects two sqlcmd variables:
---   :setvar DbName       securevault
---   :setvar AppLogin     securevault_app
---   :setvar AppPassword  <password>
+-- Expects three sqlcmd variables. AppPassword is only used for a SQL login; give
+-- it any value for a Windows account.
 --
--- Example invocation:
---   sqlcmd -S localhost -U sa -P <sa_pwd> -i db-setup.sql ^
---          -v DbName="securevault" AppLogin="securevault_app" AppPassword="<pwd>"
+-- Example, with the service's own Windows account:
+--   sqlcmd -S localhost -E -C -b -i db-setup.sql -v DbName="securevault" AppLogin="NT SERVICE\SecureVault" AppPassword="unused"
 --
--- NOTE: Run AFTER `dotnet ef database update` has created the schema —
+-- NOTE: Run AFTER `securevault-admin.ps1 migrate` has created the schema —
 -- the audit-log immutability triggers are created by the EF migration; this
 -- script only manages the SQL login/user and least-privilege grants.
 
@@ -34,33 +31,41 @@ USE [$(DbName)];
 GO
 
 -- ─────────────────────────────────────────────────────────────────────────────
--- 2. Create server login for the application (idempotent)
+-- 2. Create the server login (idempotent). A name like NT SERVICE\SecureVault or
+--    DOMAIN\account is a Windows account and has no password here.
 -- ─────────────────────────────────────────────────────────────────────────────
 IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'$(AppLogin)')
 BEGIN
-    DECLARE @createLogin nvarchar(max) =
-        N'CREATE LOGIN ' + QUOTENAME(N'$(AppLogin)') +
-        N' WITH PASSWORD = ' + QUOTENAME(N'$(AppPassword)', '''') +
-        N', CHECK_POLICY = ON';
+    DECLARE @createLogin nvarchar(max) = N'CREATE LOGIN ' + QUOTENAME(N'$(AppLogin)') +
+        CASE WHEN N'$(AppLogin)' LIKE N'%\%' THEN N' FROM WINDOWS'
+             ELSE N' WITH PASSWORD = ' + QUOTENAME(N'$(AppPassword)', '''') + N', CHECK_POLICY = ON' END;
     EXEC (@createLogin);
 END
 GO
 
 -- ─────────────────────────────────────────────────────────────────────────────
--- 3. Map login to a database user with least privilege
+-- 3. Map login to a database user with least privilege. After restoring onto
+--    another server the user exists but belongs to the old server's login.
 -- ─────────────────────────────────────────────────────────────────────────────
-IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = N'$(AppLogin)')
-BEGIN
-    DECLARE @createUser nvarchar(max) =
-        N'CREATE USER ' + QUOTENAME(N'$(AppLogin)') +
-        N' FOR LOGIN ' + QUOTENAME(N'$(AppLogin)');
-    EXEC (@createUser);
-END
+DECLARE @mapUser nvarchar(max) =
+    CASE WHEN EXISTS (SELECT 1 FROM sys.database_principals WHERE name = N'$(AppLogin)')
+         THEN N'ALTER USER ' + QUOTENAME(N'$(AppLogin)') + N' WITH LOGIN = ' + QUOTENAME(N'$(AppLogin)')
+         ELSE N'CREATE USER ' + QUOTENAME(N'$(AppLogin)') + N' FOR LOGIN ' + QUOTENAME(N'$(AppLogin)') END;
+EXEC (@mapUser);
 GO
 
 -- Required runtime grants
 EXEC sp_addrolemember N'db_datareader', N'$(AppLogin)';
 EXEC sp_addrolemember N'db_datawriter', N'$(AppLogin)';
+GO
+
+-- Lets the nightly backup task run as SYSTEM
+IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'NT AUTHORITY\SYSTEM')
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = N'NT AUTHORITY\SYSTEM')
+        CREATE USER [NT AUTHORITY\SYSTEM] FOR LOGIN [NT AUTHORITY\SYSTEM];
+    EXEC sp_addrolemember N'db_backupoperator', N'NT AUTHORITY\SYSTEM';
+END
 GO
 
 -- Lets the application remove audit entries more than a year old, and nothing newer
@@ -78,7 +83,7 @@ GO
 -- ─────────────────────────────────────────────────────────────────────────────
 IF OBJECT_ID(N'dbo.audit_log', N'U') IS NULL
 BEGIN
-    RAISERROR('audit_log table not found — run "dotnet ef database update" first, then re-run this script.', 10, 1) WITH NOWAIT;
+    RAISERROR('audit_log table not found — run "securevault-admin.ps1 migrate" first, then re-run this script.', 10, 1) WITH NOWAIT;
 END
 ELSE
 BEGIN
