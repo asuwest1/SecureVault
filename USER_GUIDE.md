@@ -155,6 +155,18 @@ Changing the value keeps the old one as a version. Up to 20 previous versions ar
 
 Deleted secrets are kept in the **Trash** for 30 days, then removed for good. Open **Trash** from the sidebar and click **Restore** to bring one back. You see the secrets you have **Change** permission on.
 
+### Import Secrets (Administrators)
+
+**Admin → Import** brings in a CSV file or a KeePass export (in KeePass: **File → Export → KeePass XML (2.x)**).
+
+1. Choose the file and the folder to import into, and click **Check file**. Nothing is changed yet.
+2. Look through what will be imported and what can't be, then click **Import**.
+3. Check a few secrets, then **delete the file**: it contains readable passwords.
+
+A CSV file needs a first line naming its columns. `name` and `password` are required; `username`, `url`, `notes`, `folder` and `tags` are optional. Folders can be nested: `Network/Switches`.
+
+Entries whose name and username already exist in the folder are left alone, so importing a file twice is safe. KeePass custom fields go into the notes. Attachments, old versions and the KeePass recycle bin are not imported.
+
 ### Search and Filter
 
 - Type in the **Search** field to filter by name or description.
@@ -254,15 +266,19 @@ You need **Change** permission on the secret. Open it and scroll to **Previous v
 
 ## 10. API Tokens
 
-API tokens allow non-interactive access to SecureVault (e.g., for CI/CD pipelines or scripts). They carry the same permissions as the user who created them.
+API tokens let scripts and build pipelines use SecureVault. A token never has more access than its owner.
 
 ### Create an API Token
 
 1. Open **Account security → API tokens** from the vault sidebar.
-2. Enter a name and an expiry date, and click **Create token**. The date defaults to 90 days from now; clear it for a token that never expires.
-3. Copy the token. It is shown only once.
+2. Enter a name and an expiry date. A token can last up to a year; the date defaults to 90 days from now.
+3. Choose what it can do:
+   - **Read secrets**
+   - **Read and change secrets**: also create, delete and restore them
+   - **Do everything, including administration** (Super Admins only). Avoid this where you can.
+4. Click **Create token** and copy it. It is shown only once.
 
-A token can do everything you can, without MFA. Tokens cannot create other tokens.
+Tokens work without MFA, and can't create other tokens.
 
 ### Use an API Token
 
@@ -357,7 +373,7 @@ You cannot reset your own password or MFA here. Another administrator must reset
 
 ## 12. Audit Log
 
-Every significant action in SecureVault is recorded in an **append-only audit log**. The log cannot be modified or deleted, even by super admins. This is enforced at the database level.
+Every significant action in SecureVault is recorded in an audit log, which nobody can change or delete from within SecureVault. Entries are kept for at least a year.
 
 ### Events That Are Logged
 
@@ -369,23 +385,21 @@ Every significant action in SecureVault is recorded in an **append-only audit lo
 - Role and permission changes
 - User creation, deactivation, and role assignments
 - API token creation and revocation
+- Imports, permanent removal of deleted secrets, and master key changes
 
 ### Viewing the Audit Log
 
-1. Go to **Admin → Audit Log** (super admin only).
-2. Use the filters to narrow results:
-   - **Date range** — From / To date selectors
-   - **User** — Filter by specific user
-   - **Event type** — Filter by action category
-3. Results are shown newest-first, paginated.
+Super Admins can open **Admin → Audit Log**. Entries are shown newest first.
 
-### Exporting the Audit Log
+### Check for Tampering
 
-1. Apply any desired filters.
-2. Click **Export CSV**.
-3. A CSV file is streamed to your browser containing all matching records.
+Click **Check for tampering**. SecureVault checks every entry against a chain of signatures, which shows whether anyone changed, added or removed entries directly in the database. It also does this every night.
 
-The CSV includes columns for: timestamp, user, event type, target resource, IP address, and result (success/failure).
+If it finds a problem, it shows the first entry affected. Entries before that one are intact. Leave the database and its backups as they are, and compare them with your syslog server.
+
+### Export the Audit Log
+
+Click **Export CSV** to download every entry, with its time, action, user, target and IP address.
 
 ---
 
@@ -430,7 +444,7 @@ Follow these guidelines to use SecureVault safely:
 
 **API Tokens**
 - Create separate API tokens for each integration (one token per pipeline/service).
-- Set expiry dates on API tokens where possible.
+- Give each token the least access and the shortest life that works.
 - Revoke tokens immediately when a pipeline or integration is decommissioned.
 - Never commit API tokens to source code repositories.
 
@@ -441,5 +455,5 @@ Follow these guidelines to use SecureVault safely:
 
 **Monitoring**
 - Review the audit log regularly for unexpected access patterns.
-- Export and archive audit logs to your SIEM for long-term retention.
+- Forward the audit log to a syslog server or SIEM, so there is a copy nobody can change along with the database.
 - Investigate any failed login bursts — they may indicate a brute-force attempt.

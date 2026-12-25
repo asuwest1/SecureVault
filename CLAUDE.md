@@ -34,7 +34,7 @@ frontend/
     stores/     # Zustand state management
     hooks/      # Custom React hooks
     utils/      # Utility functions
-scripts/        # backup.ps1, restore.ps1, db-setup.sql (T-SQL),
+scripts/        # backup.ps1, restore.ps1, db-setup.sql (T-SQL), securevault-admin.ps1,
                 # install-windows-service.ps1, install-iis-site.ps1,
                 # iis-web.config, securevault.env.example
 .github/workflows/  # ci.yml, security-scan.yml
@@ -69,26 +69,10 @@ npm run dev   # Vite dev server at http://localhost:5173
 
 ### Production Deploy (no Docker)
 
-Full instructions in `INSTALL.md`. Summary:
+See `INSTALL.md`. The `windows-install.yml` workflow follows it on a real Windows Server; keep the two in step.
 
-```powershell
-# Build artifacts (build host)
-cd frontend; npm ci; npm run build; cd ..
-dotnet publish src\SecureVault.Api\SecureVault.Api.csproj -c Release -o .\publish
-Copy-Item -Recurse frontend\dist\* .\publish\wwwroot\
-
-# On the Windows Server (elevated PowerShell)
-Copy-Item -Recurse .\publish\* 'C:\Program Files\SecureVault\'
-Copy-Item scripts\securevault.env.example C:\ProgramData\SecureVault\securevault.env
-.\scripts\install-windows-service.ps1
-.\scripts\install-iis-site.ps1 -CertThumbprint <thumb> -HostName vault.example.com
-Start-Service SecureVault
-
-# Migrations (from source tree, against the production DB)
-dotnet ef database update `
-  --project src\SecureVault.Infrastructure `
-  --startup-project src\SecureVault.Api
-```
+The published app has two maintenance commands, run through `scripts/securevault-admin.ps1`:
+`migrate` (database) and `rotate-key` (master key).
 
 ---
 
@@ -138,7 +122,7 @@ dotnet ef migrations add <Name> --output-dir Data/Migrations \
 - Lock files (`package-lock.json`) must be committed
 
 ### Security Requirements
-- Passwords hashed with **Argon2id** (not Argon2i — see critical finding below)
+- Passwords hashed with **Argon2id**
 - Secrets encrypted with AES-256-GCM (two-tier: MEK + per-secret DEK)
 - TLS 1.2+ enforced; TLS 1.3 preferred
 - All auth events logged to the append-only audit trail
@@ -156,7 +140,10 @@ dotnet ef migrations add <Name> --output-dir Data/Migrations \
 - **HTTPS response compression disabled:** Mitigation for CRIME/BREACH attacks (`urlCompression`/`httpCompression` cleared in `scripts/iis-web.config`).
 - **Tags column:** SQL Server has no native array type, so `Secret.Tags` is serialized via an EF Core `ValueConverter` to a U+001F-delimited `nvarchar(2048)`. Tag values may not contain U+001F.
 - **Full-text search:** SQL Server's full-text catalog is optional and not always installed; the application performs LIKE-based search on `name`/`username` instead. Notes are encrypted, so they are decrypted and searched in memory.
-- **Secret notes:** Encrypted with their own DEK (`notes_enc`, `notes_dek_enc`). Always go through `SecretNotes`; the plaintext `notes` column is only for rows from before December 2026.
+- **Secret notes:** Encrypted with their own DEK (`notes_enc`, `notes_dek_enc`). Always go through `SecretNotes`.
+- **Audit chain:** Never add to `AuditLogs` directly; use `IAuditService`, or `AuditChain` where there is no request. Each entry is hashed together with the one before it, so an entry added any other way reads as tampering. In a transaction, write the audit entry last: it takes a vault-wide lock.
+- **API token scopes:** Enforced in `ApiTokenAuthMiddleware` by path and method. Read and ReadWrite tokens only reach `/secrets` and `/folders`, so new endpoints are closed to them by default.
+- **Anything wrapped by the MEK** must also be re-wrapped in `MasterKeyRotation`.
 - **Recursive ACL CTE:** SQL Server doesn't support the `WITH RECURSIVE` keyword. `PermissionService` uses the standard T-SQL recursive CTE form and inlines role-id parameters as `IN (@p1, @p2, ...)` since EF Core's `SqlQueryRaw` cannot expand collections.
 
 ---
@@ -174,21 +161,11 @@ dotnet ef migrations add <Name> --output-dir Data/Migrations \
 > because it spins up the `mcr.microsoft.com/mssql/server:2022-latest`
 > container for tests; production runs natively as a Windows Service.
 
+**`windows-install.yml`** — Installs on Windows Server with SQL Server Express and IIS, then backs up, restores and rotates the key.
+
 **`security-scan.yml`** — Weekly (Mondays 02:00 UTC):
 - CodeQL SAST (C# + JavaScript)
 - Dependency audit: npm and NuGet (fails on HIGH severity)
-
----
-
-## Known Critical Issues (from CODE_REVIEW.md)
-
-These must be fixed before any production deployment:
-
-1. **Argon2 Type Misconfiguration** — Currently uses Argon2i; must use **Argon2id** per spec.
-2. **Setup Endpoint Path Traversal** — User-controlled path flows to `File.WriteAllBytesAsync`; sanitize before use.
-3. **Backup Encryption Mode** — the new `backup.ps1` uses **AES-256-GCM** with PBKDF2-SHA256 (600k iterations) for key derivation; the historical Linux `backup.sh` (AES-256-CBC, removed in this branch) is no longer in tree.
-
-High-severity issues also exist around plaintext secret memory not being zeroed, sensitive data in logs, and weak key derivation. See `CODE_REVIEW.md` for the full list.
 
 ---
 
@@ -200,7 +177,7 @@ High-severity issues also exist around plaintext secret memory not being zeroed,
 - `INSTALL.md` — Step-by-step Windows Server + SQL Server installation guide
 - `.env.example` — Variables for shell scripts (backup/restore, db setup)
 - `scripts/securevault.env.example` — App env vars loaded into the service's `Environment` registry block
-- `scripts/install-windows-service.ps1` — Creates the SecureVault Windows Service (virtual service account, delayed-auto start)
+- `scripts/install-windows-service.ps1` — Folders, keys, settings file, permissions and the Windows service; safe to repeat
 - `scripts/install-iis-site.ps1` + `scripts/iis-web.config` — IIS site + URL Rewrite / ARR reverse-proxy config
 - `scripts/backup.ps1` / `scripts/restore.ps1` — AES-256-GCM-encrypted backups bundling the DB + MEK
-- `scripts/db-setup.sql` — T-SQL: creates the app login, grants least privilege, verifies audit-log triggers
+- `scripts/db-setup.sql` — T-SQL: application login with least privilege; `securevault-admin.ps1 migrate` runs it
