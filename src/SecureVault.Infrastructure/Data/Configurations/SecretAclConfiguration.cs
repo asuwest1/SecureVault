@@ -21,9 +21,11 @@ public class SecretAclConfiguration : IEntityTypeConfiguration<SecretAcl>
             .HasForeignKey(sa => sa.SecretId)
             .OnDelete(DeleteBehavior.Cascade);
 
+        // Matches the database: a role with ACL entries cannot be deleted. Cascading would
+        // drop the entries, which could widen access to a secret restricted to that role.
         builder.HasOne(sa => sa.Role)
             .WithMany(r => r.SecretAcls)
             .HasForeignKey(sa => sa.RoleId)
-            .OnDelete(DeleteBehavior.Cascade);
+            .OnDelete(DeleteBehavior.NoAction);
     }
 }

@@ -21,9 +21,11 @@ public class FolderAclConfiguration : IEntityTypeConfiguration<FolderAcl>
             .HasForeignKey(fa => fa.FolderId)
             .OnDelete(DeleteBehavior.Cascade);
 
+        // Matches the database: a role with ACL entries cannot be deleted. Cascading would
+        // drop the entries, which could widen access to a secret restricted to that role.
         builder.HasOne(fa => fa.Role)
             .WithMany(r => r.FolderAcls)
             .HasForeignKey(fa => fa.RoleId)
-            .OnDelete(DeleteBehavior.Cascade);
+            .OnDelete(DeleteBehavior.NoAction);
     }
 }

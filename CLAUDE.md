@@ -111,6 +111,14 @@ cd frontend && npm run type-check
 cd frontend && npm run lint
 ```
 
+**Schema changes:** after changing an entity or its configuration, add a migration.
+CI fails if the model and the migration snapshot disagree.
+
+```bash
+dotnet ef migrations add <Name> --output-dir Data/Migrations \
+  --project src/SecureVault.Infrastructure --startup-project src/SecureVault.Api
+```
+
 **Coverage requirement:** Minimum 15% line coverage enforced in CI.
 
 ---
