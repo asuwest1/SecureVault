@@ -24,6 +24,7 @@ public class AuthController : ControllerBase
     private readonly IEncryptionService _encryption;
     private readonly TokenService _tokens;
     private readonly MfaService _mfa;
+    private readonly DirectoryAccountService _directoryAccounts;
     private readonly IAuditService _audit;
     private readonly IConfiguration _config;
     private readonly ILogger<AuthController> _logger;
@@ -33,6 +34,7 @@ public class AuthController : ControllerBase
         IEncryptionService encryption,
         TokenService tokens,
         MfaService mfa,
+        DirectoryAccountService directoryAccounts,
         IAuditService audit,
         IConfiguration config,
         ILogger<AuthController> logger)
@@ -41,6 +43,7 @@ public class AuthController : ControllerBase
         _encryption = encryption;
         _tokens = tokens;
         _mfa = mfa;
+        _directoryAccounts = directoryAccounts;
         _audit = audit;
         _config = config;
         _logger = logger;
@@ -58,6 +61,17 @@ public class AuthController : ControllerBase
 
         // Generic failure message — never reveal which field failed
         const string failureMessage = "Invalid credentials.";
+        var ldap = HttpContext.RequestServices.GetService<ILdapService>();
+
+        // No such vault account: with directory sign-in, this may be someone's first visit
+        if (user == null && ldap != null)
+        {
+            var entry = await ldap.AuthenticateAsync(request.Username, request.Password, ct);
+            if (entry != null) user = await _directoryAccounts.SignInAsync(entry, ip, ct);
+            return user == null
+                ? Unauthorized(new { error = failureMessage })
+                : await CompleteLoginAsync(user, ip, ct);
+        }
 
         if (user == null)
         {
@@ -87,7 +101,6 @@ public class AuthController : ControllerBase
         // LDAP authentication
         if (user.IsLdapUser)
         {
-            var ldap = HttpContext.RequestServices.GetService<ILdapService>();
             if (ldap == null)
             {
                 // LDAP service is not configured — deny and count toward lockout
@@ -101,6 +114,10 @@ public class AuthController : ControllerBase
                 await HandleFailedAttemptAsync(user, ip, ct);
                 return Unauthorized(new { error = failureMessage });
             }
+
+            // Links by directory ID, so this also refuses a reused username
+            user = await _directoryAccounts.SignInAsync(ldapResult, ip, ct);
+            if (user == null) return Unauthorized(new { error = failureMessage });
         }
         else
         {
@@ -113,7 +130,12 @@ public class AuthController : ControllerBase
             }
         }
 
-        // Success — reset failed attempts
+        return await CompleteLoginAsync(user, ip, ct);
+    }
+
+    /// <summary>The password was right: asks for the second factor, or starts the session.</summary>
+    private async Task<IActionResult> CompleteLoginAsync(Core.Entities.User user, string? ip, CancellationToken ct)
+    {
         var roleIds = user.UserRoles.Select(ur => ur.RoleId).ToList();
 
         // MFA required
@@ -413,7 +435,9 @@ public class AuthController : ControllerBase
     {
         await _audit.LogAsync(AuditAction.AuthLogin, user.Id, user.Username, ipAddress: ip);
 
-        var (accessToken, accessExpiresAt) = _tokens.GenerateAccessToken(user, roleIds);
+        var mustEnrollMfa = !user.MfaEnabled &&
+            (user.RequireMfa || await _db.SystemStates.AnyAsync(s => s.RequireMfa, ct));
+        var (accessToken, accessExpiresAt) = _tokens.GenerateAccessToken(user, roleIds, mustEnrollMfa);
         var (refreshToken, refreshExpiresAt) = await _tokens.GenerateRefreshTokenAsync(user.Id, ct, user.SecurityVersion);
 
         // HttpOnly cookie scoped to refresh endpoint only

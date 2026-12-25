@@ -10,6 +10,9 @@ public class User
     public bool IsActive { get; set; } = true;
     public bool IsSuperAdmin { get; set; }
     public bool IsLdapUser { get; set; }
+
+    /// <summary>objectGUID of the linked directory account.</summary>
+    public Guid? DirectoryId { get; set; }
     public int FailedAttempts { get; set; }
     public DateTimeOffset? LockedUntil { get; set; }
     public bool MfaEnabled { get; set; }
@@ -20,6 +23,9 @@ public class User
 
     /// <summary>Set by an administrator's password reset; cleared when the user picks a new one.</summary>
     public bool MustChangePassword { get; set; }
+
+    /// <summary>This user must have MFA even when it is optional for everyone else.</summary>
+    public bool RequireMfa { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 

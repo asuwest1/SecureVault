@@ -25,10 +25,13 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(u => u.MfaSecretEnc).HasColumnName("mfa_secret_enc").HasColumnType("varbinary(max)");
         builder.Property(u => u.MfaLastUsedStep).HasColumnName("mfa_last_used_step");
         builder.Property(u => u.MustChangePassword).HasColumnName("must_change_password").HasDefaultValue(false);
+        builder.Property(u => u.RequireMfa).HasColumnName("require_mfa").HasDefaultValue(false);
+        builder.Property(u => u.DirectoryId).HasColumnName("directory_id");
         builder.Property(u => u.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("SYSUTCDATETIME()");
         builder.Property(u => u.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("SYSUTCDATETIME()");
 
         builder.HasIndex(u => u.Username).IsUnique();
         builder.HasIndex(u => u.Email).IsUnique();
+        builder.HasIndex(u => u.DirectoryId).IsUnique();
     }
 }

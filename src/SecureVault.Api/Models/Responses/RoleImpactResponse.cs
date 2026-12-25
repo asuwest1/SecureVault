@@ -5,6 +5,7 @@ public record RoleImpactResponse(
     IReadOnlyList<RoleImpactUser> Users,
     IReadOnlyList<RoleImpactSecret> Secrets,
     int FolderCount,
+    IReadOnlyList<string> DirectoryGroups,
     bool CanDelete
 );
 

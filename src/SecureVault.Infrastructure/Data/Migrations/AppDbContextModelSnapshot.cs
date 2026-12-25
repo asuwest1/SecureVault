@@ -141,6 +141,37 @@ namespace SecureVault.Infrastructure.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SecureVault.Core.Entities.DirectoryGroupMapping", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("NEWID()");
+
+                    b.Property<string>("GroupName")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)")
+                        .HasColumnName("group_name");
+
+                    b.Property<Guid>("RoleId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("role_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_directory_group_mappings");
+
+                    b.HasIndex("GroupName", "RoleId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_directory_group_mappings_group_name_role_id");
+
+                    b.HasIndex("RoleId")
+                        .HasDatabaseName("ix_directory_group_mappings_role_id");
+
+                    b.ToTable("directory_group_mappings", (string)null);
+                });
+
             modelBuilder.Entity("SecureVault.Core.Entities.Folder", b =>
                 {
                     b.Property<Guid>("Id")
@@ -527,6 +558,12 @@ namespace SecureVault.Infrastructure.Data.Migrations
                         .HasColumnType("bit")
                         .HasColumnName("is_initialized");
 
+                    b.Property<bool>("RequireMfa")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasColumnName("require_mfa")
+                        .HasDefaultValue(false);
+
                     b.HasKey("Id")
                         .HasName("pk_system_state");
 
@@ -546,6 +583,10 @@ namespace SecureVault.Infrastructure.Data.Migrations
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("SYSUTCDATETIME()");
+
+                    b.Property<Guid?>("DirectoryId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("directory_id");
 
                     b.Property<string>("Email")
                         .IsRequired()
@@ -606,6 +647,12 @@ namespace SecureVault.Infrastructure.Data.Migrations
                         .HasColumnType("nvarchar(512)")
                         .HasColumnName("password_hash");
 
+                    b.Property<bool>("RequireMfa")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasColumnName("require_mfa")
+                        .HasDefaultValue(false);
+
                     b.Property<Guid>("SecurityVersion")
                         .IsConcurrencyToken()
                         .HasColumnType("uniqueidentifier")
@@ -625,6 +672,11 @@ namespace SecureVault.Infrastructure.Data.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_users");
+
+                    b.HasIndex("DirectoryId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_users_directory_id")
+                        .HasFilter("[directory_id] IS NOT NULL");
 
                     b.HasIndex("Email")
                         .IsUnique()
@@ -653,6 +705,12 @@ namespace SecureVault.Infrastructure.Data.Migrations
                         .HasColumnName("assigned_at")
                         .HasDefaultValueSql("SYSUTCDATETIME()");
 
+                    b.Property<bool>("FromDirectory")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasColumnName("from_directory")
+                        .HasDefaultValue(false);
+
                     b.HasKey("UserId", "RoleId")
                         .HasName("pk_user_roles");
 
@@ -672,6 +730,18 @@ namespace SecureVault.Infrastructure.Data.Migrations
                         .HasConstraintName("fk_api_tokens_users_user_id");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("SecureVault.Core.Entities.DirectoryGroupMapping", b =>
+                {
+                    b.HasOne("SecureVault.Core.Entities.Role", "Role")
+                        .WithMany()
+                        .HasForeignKey("RoleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_directory_group_mappings_roles_role_id");
+
+                    b.Navigation("Role");
                 });
 
             modelBuilder.Entity("SecureVault.Core.Entities.Folder", b =>

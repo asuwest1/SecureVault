@@ -14,6 +14,7 @@ public class UserRoleConfiguration : IEntityTypeConfiguration<UserRole>
         builder.Property(ur => ur.UserId).HasColumnName("user_id");
         builder.Property(ur => ur.RoleId).HasColumnName("role_id");
         builder.Property(ur => ur.AssignedAt).HasColumnName("assigned_at").HasDefaultValueSql("SYSUTCDATETIME()");
+        builder.Property(ur => ur.FromDirectory).HasColumnName("from_directory").HasDefaultValue(false);
 
         builder.HasOne(ur => ur.User)
             .WithMany(u => u.UserRoles)

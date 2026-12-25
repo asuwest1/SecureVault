@@ -38,6 +38,7 @@ public enum AuditAction
     UserApiTokenRevoked = 405,
     UserUnlocked = 406,
     UserPasswordReset = 407,
+    UserDirectoryAccessRemoved = 408,
 
     // Roles & ACL
     RoleCreated = 500,
@@ -46,10 +47,13 @@ public enum AuditAction
     RoleMemberAdded = 503,
     RoleMemberRemoved = 504,
     AclUpdated = 505,
+    DirectoryGroupMapped = 506,
+    DirectoryGroupUnmapped = 507,
 
     // System
     SystemInitialized = 900,
     SystemKeyLoaded = 901,
     SystemBackupCreated = 902,
-    SystemBackupRestored = 903
+    SystemBackupRestored = 903,
+    SystemSignInPolicyUpdated = 904
 }

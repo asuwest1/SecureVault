@@ -12,7 +12,8 @@ public record UserResponse(
     DateTimeOffset CreatedAt,
     IReadOnlyList<Guid> RoleIds,
     DateTimeOffset? LockedUntil = null,
-    bool MustChangePassword = false
+    bool MustChangePassword = false,
+    bool RequireMfa = false
 );
 
 public record TemporaryPasswordResponse(string TemporaryPassword);  // Returned only once

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
+using SecureVault.Core.Interfaces;
 
 namespace SecureVault.Api.Middleware;
 
@@ -41,6 +42,7 @@ public class GlobalExceptionMiddleware
             KeyNotFoundException => StatusCodes.Status404NotFound,
             ArgumentException => StatusCodes.Status400BadRequest,
             InvalidOperationException => StatusCodes.Status409Conflict,
+            DirectoryUnavailableException => StatusCodes.Status503ServiceUnavailable,
             _ => StatusCodes.Status500InternalServerError
         };
 
@@ -63,6 +65,7 @@ public class GlobalExceptionMiddleware
         403 => "Forbidden",
         404 => "Not Found",
         409 => "Conflict",
+        503 => "Service Unavailable",
         _ => "Internal Server Error"
     };
 }

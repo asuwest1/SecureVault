@@ -41,7 +41,7 @@ public class UsersController : ControllerBase
                 u.Id, u.Username, u.Email, u.IsActive, u.IsSuperAdmin, u.IsLdapUser,
                 u.MfaEnabled, u.CreatedAt,
                 u.UserRoles.Select(ur => ur.RoleId).ToList(),
-                u.LockedUntil > now ? u.LockedUntil : null, u.MustChangePassword))
+                u.LockedUntil > now ? u.LockedUntil : null, u.MustChangePassword, u.RequireMfa))
             .ToListAsync(ct);
 
         return Ok(users);
@@ -130,6 +130,7 @@ public class UsersController : ControllerBase
         if (request.Email != null) user.Email = request.Email;
         if (request.IsActive.HasValue) user.IsActive = request.IsActive.Value;
         if (request.IsSuperAdmin.HasValue) user.IsSuperAdmin = request.IsSuperAdmin.Value;
+        if (request.RequireMfa.HasValue) user.RequireMfa = request.RequireMfa.Value;
         user.UpdatedAt = DateTimeOffset.UtcNow;
 
 
@@ -285,6 +286,8 @@ public class UsersController : ControllerBase
             "DECLARE @r int; EXEC @r = sp_getapplock @Resource=N'SecureVault.UserSecurity', @LockMode=N'Exclusive', @LockOwner=N'Transaction', @LockTimeout=15000; IF @r < 0 THROW 51000, 'Security update busy.', 1;", ct);
         var ur = await _db.UserRoles.FirstOrDefaultAsync(ur => ur.UserId == id && ur.RoleId == roleId, ct);
         if (ur == null) return NotFound();
+        if (ur.FromDirectory)
+            return Conflict(new { error = "This role comes from a directory group. Change the user's groups in the directory." });
 
         await InvalidateSessionsAsync(await _db.Users.SingleAsync(u => u.Id == id, ct), ct);
         _db.UserRoles.Remove(ur);
