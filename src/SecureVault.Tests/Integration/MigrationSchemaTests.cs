@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -27,8 +28,13 @@ public class MigrationSchemaTests : IAsyncLifetime
     [Fact]
     public async Task MigratedDatabase_MatchesModel()
     {
+        // Own database: the container default is master, which has system tables of its own.
+        var connectionString = new SqlConnectionStringBuilder(_sqlServer.GetConnectionString())
+        {
+            InitialCatalog = "securevault_schema"
+        }.ConnectionString;
         var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlServer(_sqlServer.GetConnectionString())
+            .UseSqlServer(connectionString)
             .UseSnakeCaseNamingConvention()
             .Options;
         await using var db = new AppDbContext(options);
