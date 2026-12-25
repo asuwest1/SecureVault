@@ -75,7 +75,7 @@ public class AuthFlowTests : IAsyncLifetime
 
                     services.AddDbContextFactory<AppDbContext>(options =>
                         options.UseSqlServer(_sqlServer.GetConnectionString())
-                               );
+                               .UseSnakeCaseNamingConvention());
                     services.AddScoped(sp =>
                         sp.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContext());
 

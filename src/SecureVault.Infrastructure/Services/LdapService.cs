@@ -50,7 +50,7 @@ public sealed class LdapService : ILdapService
 
         // Only needed if the directory's issuing CA is not already trusted by this server
         var caPath = configuration["Auth:Ldap:CaCertificateFile"];
-        if (!string.IsNullOrWhiteSpace(caPath)) _trustedRoot = new X509Certificate2(caPath);
+        if (!string.IsNullOrWhiteSpace(caPath)) _trustedRoot = X509CertificateLoader.LoadCertificateFromFile(caPath);
     }
 
     public Task<DirectoryUser?> AuthenticateAsync(
@@ -196,7 +196,7 @@ public sealed class LdapService : ILdapService
         custom.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
         if (chain != null)
             foreach (var element in chain.ChainElements) custom.ChainPolicy.ExtraStore.Add(element.Certificate);
-        using var server = new X509Certificate2(certificate);
+        using var server = X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
         return custom.Build(server);
     }
 

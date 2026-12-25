@@ -80,7 +80,7 @@ This Technical Specification translates the SecureVault PRD into implementable e
                          │ HTTP (loopback only)
                          ▼
 ┌─────────────────────────────────────────────────────────────┐
-│               Application Server (ASP.NET Core 8)            │
+│               Application Server (ASP.NET Core 10)           │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐   │
 │  │  Auth Module │  │ Vault Module │  │  Admin Module    │   │
 │  └──────────────┘  └──────────────┘  └──────────────────┘   │
@@ -133,7 +133,7 @@ This Technical Specification translates the SecureVault PRD into implementable e
 
 | Layer | Technology | Version | Rationale |
 |---|---|---|---|
-| Backend Framework | ASP.NET Core | 8.0 LTS | Long-term support; strong crypto libraries; Windows + Linux |
+| Backend Framework | ASP.NET Core | 10.0 LTS | Long-term support; strong crypto libraries; Windows + Linux |
 | Language | C# | 12 | Type safety; mature ecosystem |
 | Frontend Framework | React | 18.x | Component model; large ecosystem |
 | Frontend Build | Vite | 5.x | Fast HMR; tree shaking |
