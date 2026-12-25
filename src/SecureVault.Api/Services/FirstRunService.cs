@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SecureVault.Core.Entities;
 using SecureVault.Core.Enums;
 using SecureVault.Core.Interfaces;
+using SecureVault.Core.Security;
 using SecureVault.Infrastructure.Data;
 
 namespace SecureVault.Api.Services;
@@ -65,7 +66,8 @@ public class FirstRunService
             if (await db.SystemStates.AnyAsync(s => s.IsInitialized, ct))
                 throw new InvalidOperationException("System is already initialized.");
 
-            ValidatePasswordStrength(adminPassword);
+            if (PasswordPolicy.Validate(adminPassword) is { } passwordError)
+                throw new InvalidOperationException(passwordError);
 
             // The MEK and JWT signing key are loaded at application startup. If the app
             // reached this code, both keys are already present and valid — nothing to
@@ -111,19 +113,5 @@ public class FirstRunService
         {
             InitializationLock.Release();
         }
-    }
-
-    private static void ValidatePasswordStrength(string password)
-    {
-        if (password.Length < 12)
-            throw new InvalidOperationException("Password must be at least 12 characters.");
-        if (!password.Any(char.IsUpper))
-            throw new InvalidOperationException("Password must contain at least one uppercase letter.");
-        if (!password.Any(char.IsLower))
-            throw new InvalidOperationException("Password must contain at least one lowercase letter.");
-        if (!password.Any(char.IsDigit))
-            throw new InvalidOperationException("Password must contain at least one digit.");
-        if (!password.Any(c => !char.IsLetterOrDigit(c)))
-            throw new InvalidOperationException("Password must contain at least one special character.");
     }
 }

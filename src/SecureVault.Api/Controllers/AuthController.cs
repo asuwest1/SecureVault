@@ -7,6 +7,7 @@ using SecureVault.Api.Models.Requests;
 using SecureVault.Api.Models.Responses;
 using SecureVault.Core.Enums;
 using SecureVault.Core.Interfaces;
+using SecureVault.Core.Security;
 using SecureVault.Infrastructure.Data;
 using SecureVault.Infrastructure.Services;
 
@@ -159,7 +160,11 @@ public class AuthController : ControllerBase
             return Unauthorized(new { error = "Invalid MFA code." });
         }
 
-        if (!_mfa.Verify(user.MfaSecretEnc, request.Code))
+        var recoveryHash = MfaService.HashRecoveryCode(request.Code);
+        var accepted = recoveryHash != null
+            ? await UseRecoveryCodeAsync(user, recoveryHash, ct)
+            : await UseTotpCodeAsync(user, request.Code, ct);
+        if (!accepted)
         {
             await HandleFailedAttemptAsync(user, HttpContext.Connection.RemoteIpAddress?.ToString(), ct);
             return Unauthorized(new { error = "Invalid MFA code." });
@@ -229,6 +234,7 @@ public class AuthController : ControllerBase
         if (user.MfaEnabled) return Conflict(new { error = "MFA is already enabled." });
         var (encryptedSecret, uri) = _mfa.GenerateSetup(user.Username);
         user.MfaSecretEnc = encryptedSecret;
+        user.MfaLastUsedStep = null;
         await _db.SaveChangesAsync(ct);
         return Ok(new { otpAuthUri = uri });
     }
@@ -242,7 +248,7 @@ public class AuthController : ControllerBase
         var user = await _db.Users.Include(u => u.UserRoles).SingleAsync(u => u.Id == userId, ct);
         if (user.MfaEnabled || user.MfaSecretEnc == null) return Conflict();
         if (user.LockedUntil > DateTimeOffset.UtcNow) return Unauthorized();
-        if (!_mfa.Verify(user.MfaSecretEnc, request.Code))
+        if (!await UseTotpCodeAsync(user, request.Code, ct))
         {
             await HandleFailedAttemptAsync(user, HttpContext.Connection.RemoteIpAddress?.ToString(), ct);
             return BadRequest(new { error = "Invalid MFA code." });
@@ -254,11 +260,133 @@ public class AuthController : ControllerBase
         user.LockedUntil = null;
         await _db.RefreshTokens.Where(t => t.UserId == userId && !t.IsRevoked)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.IsRevoked, true), ct);
+        var recoveryCodes = await ReplaceRecoveryCodesAsync(userId, ct);
         await _audit.LogAsync(AuditAction.AuthMfaEnabled, userId, user.Username,
             ipAddress: HttpContext.Connection.RemoteIpAddress?.ToString(), cancellationToken: ct);
         await transaction.CommitAsync(ct);
         return await IssueTokensAsync(user, user.UserRoles.Select(r => r.RoleId).ToList(),
-            HttpContext.Connection.RemoteIpAddress?.ToString(), ct);
+            HttpContext.Connection.RemoteIpAddress?.ToString(), ct, recoveryCodes);
+    }
+
+    [HttpGet("mfa/recovery-codes")]
+    [Authorize]
+    public async Task<IActionResult> CountRecoveryCodes(CancellationToken ct)
+    {
+        var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        return Ok(new { remaining = await _db.MfaRecoveryCodes.CountAsync(c => c.UserId == userId, ct) });
+    }
+
+    /// <summary>Replaces all recovery codes. Needs a current authenticator code, not just a session.</summary>
+    [HttpPost("mfa/recovery-codes")]
+    [Authorize]
+    public async Task<IActionResult> RegenerateRecoveryCodes([FromBody] MfaCodeRequest request, CancellationToken ct)
+    {
+        if (User.FindFirstValue("purpose") != "access") return Forbid();
+        var user = await LoadCallerAsync(ct);
+        if (!user.MfaEnabled || user.MfaSecretEnc == null) return Conflict(new { error = "MFA is not enabled." });
+        if (user.LockedUntil > DateTimeOffset.UtcNow) return BadRequest(new { error = "Invalid MFA code." });
+        if (!await UseTotpCodeAsync(user, request.Code, ct))
+        {
+            await HandleFailedAttemptAsync(user, HttpContext.Connection.RemoteIpAddress?.ToString(), ct);
+            return BadRequest(new { error = "Invalid MFA code." });
+        }
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        user.FailedAttempts = 0;
+        var recoveryCodes = await ReplaceRecoveryCodesAsync(user.Id, ct);
+        await _audit.LogAsync(AuditAction.AuthMfaRecoveryRegenerated, user.Id, user.Username,
+            ipAddress: HttpContext.Connection.RemoteIpAddress?.ToString(), cancellationToken: ct);
+        await transaction.CommitAsync(ct);
+        return Ok(new { recoveryCodes });
+    }
+
+    /// <summary>
+    /// Changes the caller's password and signs out their other sessions. Failures return 400,
+    /// because the web client treats 401 as an expired session.
+    /// </summary>
+    [HttpPost("change-password")]
+    [Authorize]
+    public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request, CancellationToken ct)
+    {
+        if (User.FindFirstValue("purpose") != "access") return Forbid();
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var user = await LoadCallerAsync(ct);
+        if (user.IsLdapUser)
+            return BadRequest(new { error = "This account's password is managed by your directory." });
+
+        const string wrongPassword = "Current password is incorrect.";
+        if (user.LockedUntil > DateTimeOffset.UtcNow) return BadRequest(new { error = wrongPassword });
+        if (string.IsNullOrEmpty(user.PasswordHash) ||
+            !_encryption.VerifyPassword(request.CurrentPassword, user.PasswordHash))
+        {
+            await HandleFailedAttemptAsync(user, ip, ct);
+            return BadRequest(new { error = wrongPassword });
+        }
+        if (PasswordPolicy.Validate(request.NewPassword) is { } policyError)
+            return BadRequest(new { error = policyError });
+        if (request.NewPassword == request.CurrentPassword)
+            return BadRequest(new { error = "New password must be different from the current one." });
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        user.PasswordHash = _encryption.HashPassword(request.NewPassword);
+        user.MustChangePassword = false;
+        user.SecurityVersion = Guid.NewGuid();
+        user.FailedAttempts = 0;
+        user.LockedUntil = null;
+        user.UpdatedAt = DateTimeOffset.UtcNow;
+        await _db.RefreshTokens.Where(t => t.UserId == user.Id && !t.IsRevoked)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.IsRevoked, true), ct);
+        await _audit.LogAsync(AuditAction.UserPasswordChanged, user.Id, user.Username, "User", user.Id, ip,
+            cancellationToken: ct);
+        await transaction.CommitAsync(ct);
+        return await IssueTokensAsync(user, user.UserRoles.Select(r => r.RoleId).ToList(), ip, ct);
+    }
+
+    private Task<Core.Entities.User> LoadCallerAsync(CancellationToken ct)
+    {
+        var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        return _db.Users.Include(u => u.UserRoles).SingleAsync(u => u.Id == userId, ct);
+    }
+
+    /// <summary>
+    /// Accepts each TOTP code once. The conditional update makes that hold for
+    /// simultaneous requests too (RFC 6238 section 5.2).
+    /// </summary>
+    private async Task<bool> UseTotpCodeAsync(Core.Entities.User user, string code, CancellationToken ct)
+    {
+        if (user.MfaSecretEnc == null || !_mfa.Verify(user.MfaSecretEnc, code, out var step)) return false;
+        return await _db.Users
+            .Where(u => u.Id == user.Id && (u.MfaLastUsedStep == null || u.MfaLastUsedStep < step))
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.MfaLastUsedStep, step), ct) == 1;
+    }
+
+    private async Task<bool> UseRecoveryCodeAsync(Core.Entities.User user, string codeHash, CancellationToken ct)
+    {
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        if (await _db.MfaRecoveryCodes.Where(c => c.UserId == user.Id && c.CodeHash == codeHash)
+                .ExecuteDeleteAsync(ct) != 1)
+            return false;
+
+        var remaining = await _db.MfaRecoveryCodes.CountAsync(c => c.UserId == user.Id, ct);
+        await _audit.LogAsync(AuditAction.AuthMfaRecoveryUsed, user.Id, user.Username,
+            ipAddress: HttpContext.Connection.RemoteIpAddress?.ToString(),
+            detail: new Dictionary<string, object?> { ["remaining"] = remaining }, cancellationToken: ct);
+        await transaction.CommitAsync(ct);
+        return true;
+    }
+
+    /// <summary>Adds new codes to the context; the caller's audit write saves them.</summary>
+    private async Task<IReadOnlyList<string>> ReplaceRecoveryCodesAsync(Guid userId, CancellationToken ct)
+    {
+        await _db.MfaRecoveryCodes.Where(c => c.UserId == userId).ExecuteDeleteAsync(ct);
+        var codes = MfaService.GenerateRecoveryCodes();
+        _db.MfaRecoveryCodes.AddRange(codes.Select(code => new Core.Entities.MfaRecoveryCode
+        {
+            Id = Guid.NewGuid(),
+            UserId = userId,
+            CodeHash = MfaService.HashRecoveryCode(code)!
+        }));
+        return codes;
     }
 
     private async Task HandleFailedAttemptAsync(
@@ -280,7 +408,8 @@ public class AuthController : ControllerBase
     }
 
     private async Task<IActionResult> IssueTokensAsync(
-        Core.Entities.User user, List<Guid> roleIds, string? ip, CancellationToken ct)
+        Core.Entities.User user, List<Guid> roleIds, string? ip, CancellationToken ct,
+        IReadOnlyList<string>? recoveryCodes = null)
     {
         await _audit.LogAsync(AuditAction.AuthLogin, user.Id, user.Username, ipAddress: ip);
 
@@ -298,7 +427,7 @@ public class AuthController : ControllerBase
         });
 
 
-        return Ok(new LoginResponse(accessToken, accessExpiresAt));
+        return Ok(new LoginResponse(accessToken, accessExpiresAt, RecoveryCodes: recoveryCodes));
     }
 }
 

@@ -267,6 +267,20 @@ app.UseWhen(
 
 app.UseAuthentication();
 app.UseMiddleware<ApiTokenAuthMiddleware>();
+
+// After an administrator's reset, a session can do nothing but change the password.
+// API tokens do not carry this claim, so automation keeps working.
+app.Use(async (ctx, next) =>
+{
+    if (ctx.User.HasClaim("must_change_password", "true") &&
+        !ctx.Request.Path.StartsWithSegments("/api/v1/auth"))
+    {
+        ctx.Response.StatusCode = 403;
+        await ctx.Response.WriteAsJsonAsync(new { error = "Password change required." });
+        return;
+    }
+    await next();
+});
 app.UseAuthorization();
 
 if (app.Environment.IsDevelopment())

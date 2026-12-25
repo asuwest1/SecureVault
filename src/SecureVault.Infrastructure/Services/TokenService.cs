@@ -43,6 +43,7 @@ public class TokenService
             new("security_version", user.SecurityVersion.ToString()),
             new("is_super_admin", user.IsSuperAdmin.ToString().ToLower()),
         };
+        if (user.MustChangePassword) claims.Add(new Claim("must_change_password", "true"));
 
         foreach (var roleId in roleIds)
             claims.Add(new Claim("role_ids", roleId.ToString()));

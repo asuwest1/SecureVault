@@ -139,7 +139,7 @@ public class SecurityTests : IAsyncLifetime
             (await Client.PostAsJsonAsync($"/api/v1/users/{user.Id}/api-tokens", new { Name = "bypass" }))
                 .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
             (await db.ApiTokens.CountAsync()).Should().Be(0);
-            var verify = await Client.PostAsJsonAsync("/api/v1/auth/mfa/verify", new { MfaToken = challenge, Code = code });
+            var verify = await Client.PostAsJsonAsync("/api/v1/auth/mfa/verify", new { MfaToken = challenge, Code = new OtpNet.Totp(key).ComputeTotp(DateTime.UtcNow.AddSeconds(30)) });
             verify.StatusCode.Should().Be(HttpStatusCode.OK);
             var login = await verify.Content.ReadFromJsonAsync<LoginResult>();
             Client.DefaultRequestHeaders.Authorization = new("Bearer", login!.AccessToken);
@@ -359,6 +359,119 @@ public class SecurityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task PasswordReset_ForcesChange_BeforeAnythingElse()
+    {
+        var admin = await SetupAndLoginAsync();
+        UseToken(admin);
+        (await Client.PostAsJsonAsync("/api/v1/users", new { Username = "weak", Email = "weak@test.com", Password = "alllowercase1" }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var created = await Client.PostAsJsonAsync("/api/v1/users", new { Username = "alice", Email = "alice@test.com", Password = "AliceFirst123!" });
+        var id = (await created.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("id").GetGuid();
+        var before = (await LoginAsync("alice", "AliceFirst123!"))!;
+
+        using var scope = _factory!.Services.CreateScope();
+        var self = (await scope.ServiceProvider.GetRequiredService<AppDbContext>().Users.SingleAsync(u => u.Username == "secadmin")).Id;
+        UseToken(admin);
+        (await Client.PostAsync($"/api/v1/users/{self}/reset-password", null)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var reset = await Client.PostAsync($"/api/v1/users/{id}/reset-password", null);
+        reset.StatusCode.Should().Be(HttpStatusCode.OK);
+        var temporary = (await reset.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("temporaryPassword").GetString()!;
+
+        // The reset ends the old session and password; the temporary one only allows a change.
+        UseToken(before);
+        (await Client.GetAsync("/api/v1/secrets")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await LoginAsync("alice", "AliceFirst123!")).Should().BeNull();
+        var limited = (await LoginAsync("alice", temporary))!;
+        UseToken(limited);
+        (await Client.GetAsync("/api/v1/secrets")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Client.PostAsync($"/api/v1/users/{id}/unlock", null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        async Task<HttpResponseMessage> ChangeAsync(string current, string next) =>
+            await Client.PostAsJsonAsync("/api/v1/auth/change-password", new { CurrentPassword = current, NewPassword = next });
+        (await ChangeAsync("wrong", "AliceSecond123!")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await ChangeAsync(temporary, "tooweak")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await ChangeAsync(temporary, temporary)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var changed = await ChangeAsync(temporary, "AliceSecond123!");
+        changed.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await Client.GetAsync("/api/v1/secrets")).StatusCode.Should().Be(HttpStatusCode.Unauthorized, "the old session ended");
+        UseToken((await changed.Content.ReadFromJsonAsync<LoginResult>())!.AccessToken);
+        (await Client.GetAsync("/api/v1/secrets")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await LoginAsync("alice", "AliceSecond123!")).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Unlock_LetsALockedOutUserLogIn()
+    {
+        var admin = await SetupAndLoginAsync();
+        UseToken(admin);
+        var created = await Client.PostAsJsonAsync("/api/v1/users", new { Username = "bob", Email = "bob@test.com", Password = "BobPassword123!" });
+        var id = (await created.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("id").GetGuid();
+        for (var i = 0; i < 5; i++) (await LoginAsync("bob", "wrong")).Should().BeNull();
+        (await LoginAsync("bob", "BobPassword123!")).Should().BeNull();
+        (await IsLockedAsync()).Should().BeTrue();
+
+        (await Client.PostAsync($"/api/v1/users/{id}/unlock", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await IsLockedAsync()).Should().BeFalse();
+        (await LoginAsync("bob", "BobPassword123!")).Should().NotBeNull();
+
+        async Task<bool> IsLockedAsync() =>
+            (await Client.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/v1/users")).EnumerateArray()
+                .Single(u => u.GetProperty("username").GetString() == "bob").TryGetProperty("lockedUntil", out _);
+    }
+
+    [Fact]
+    public async Task MfaCodes_WorkOnce_AndAdminResetRemovesMfa()
+    {
+        var admin = await SetupAndLoginAsync();
+        using var scope = _factory!.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var tokens = scope.ServiceProvider.GetRequiredService<TokenService>();
+        var (_, carolToken) = await AddUserWithRoleAsync(db, scope, "carol");
+        UseToken(carolToken);
+        (await Client.PostAsync("/api/v1/auth/mfa/setup", null)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var carol = await db.Users.SingleAsync(u => u.Username == "carol");
+        await db.Entry(carol).ReloadAsync();
+        var totp = new OtpNet.Totp(scope.ServiceProvider.GetRequiredService<IEncryptionService>().DecryptWithMek(carol.MfaSecretEnc!));
+        var enrollCode = totp.ComputeTotp();
+        var enable = await Client.PostAsJsonAsync("/api/v1/auth/mfa/enable", new { Code = enrollCode });
+        enable.StatusCode.Should().Be(HttpStatusCode.OK);
+        var enabled = await enable.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        var codes = enabled.GetProperty("recoveryCodes").EnumerateArray().Select(c => c.GetString()!).ToList();
+        codes.Should().HaveCount(10);
+        (await db.MfaRecoveryCodes.Select(c => c.CodeHash).ToListAsync()).Should().NotContain(codes);
+
+        await db.Entry(carol).ReloadAsync();
+        var challenge = tokens.GenerateMfaChallengeToken(carol.Id, carol.Username, carol.SecurityVersion);
+        async Task<HttpStatusCode> VerifyAsync(string code) =>
+            (await Client.PostAsJsonAsync("/api/v1/auth/mfa/verify", new { MfaToken = challenge, Code = code })).StatusCode;
+        (await VerifyAsync(enrollCode)).Should().Be(HttpStatusCode.Unauthorized, "it was already used to enroll");
+        (await VerifyAsync(codes[0].ToLowerInvariant())).Should().Be(HttpStatusCode.OK);
+        (await VerifyAsync(codes[0])).Should().Be(HttpStatusCode.Unauthorized, "recovery codes are single-use");
+        UseToken(enabled.GetProperty("accessToken").GetString()!);
+        (await Client.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/v1/auth/mfa/recovery-codes"))
+            .GetProperty("remaining").GetInt32().Should().Be(9);
+
+        // Regenerating needs an unused authenticator code and replaces every old code.
+        (await Client.PostAsJsonAsync("/api/v1/auth/mfa/recovery-codes", new { Code = enrollCode })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Client.PostAsJsonAsync("/api/v1/auth/mfa/recovery-codes", new { Code = totp.ComputeTotp(DateTime.UtcNow.AddSeconds(30)) }))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        (await VerifyAsync(codes[1])).Should().Be(HttpStatusCode.Unauthorized);
+        (await Client.PostAsJsonAsync($"/api/v1/users/{carol.Id}/api-tokens", new { Name = "ci" })).StatusCode.Should().Be(HttpStatusCode.Created);
+
+        UseToken(admin);
+        var self = (await db.Users.SingleAsync(u => u.Username == "secadmin")).Id;
+        (await Client.PostAsync($"/api/v1/users/{self}/reset-mfa", null)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Client.PostAsync($"/api/v1/users/{carol.Id}/reset-mfa", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        await db.Entry(carol).ReloadAsync();
+        carol.MfaEnabled.Should().BeFalse();
+        carol.MfaSecretEnc.Should().BeNull();
+        (await db.MfaRecoveryCodes.CountAsync()).Should().Be(0);
+        (await db.ApiTokens.CountAsync(t => !t.IsRevoked)).Should().Be(0);
+    }
+
+    [Fact]
     public async Task AuditInsertFailure_RollsBackSecretCreation()
     {
         var token = await SetupAndLoginAsync();
@@ -557,6 +670,15 @@ public class SecurityTests : IAsyncLifetime
 
         response.StatusCode.Should().Be(HttpStatusCode.Gone,
             because: "setup endpoint must be disabled after initialization");
+    }
+
+    /// <summary>Returns the access token, or null if the login was refused.</summary>
+    private async Task<string?> LoginAsync(string username, string password)
+    {
+        var response = await Client.PostAsJsonAsync("/api/v1/auth/login", new { Username = username, Password = password });
+        if (response.StatusCode == HttpStatusCode.Unauthorized) return null;
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return (await response.Content.ReadFromJsonAsync<LoginResult>())!.AccessToken;
     }
 
     private void UseToken(string token) => Client.DefaultRequestHeaders.Authorization = new("Bearer", token);
