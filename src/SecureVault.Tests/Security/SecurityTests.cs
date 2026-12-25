@@ -73,7 +73,7 @@ public class SecurityTests : IAsyncLifetime
 
                     services.AddDbContextFactory<AppDbContext>(options =>
                         options.UseSqlServer(_sqlServer.GetConnectionString())
-                               );
+                               .UseSnakeCaseNamingConvention());
                     services.AddScoped(sp =>
                         sp.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContext());
 
@@ -697,7 +697,7 @@ public class SecurityTests : IAsyncLifetime
         await RunSetupScriptAsync(db, connection.InitialCatalog, "securevault_app", "App-Password-1!");
         connection.UserID = "securevault_app";
         connection.Password = "App-Password-1!";
-        await using var app = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(connection.ConnectionString).Options);
+        await using var app = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(connection.ConnectionString).UseSnakeCaseNamingConvention().Options);
 
         (await chain.TrimAsync(app, 365)).Should().Be(3);
         (await chain.TrimAsync(app, 365)).Should().Be(0);
@@ -787,6 +787,27 @@ public class SecurityTests : IAsyncLifetime
         (await db.ApiTokens.AsNoTracking().ToListAsync()).Should().OnlyContain(t => t.ExpiresAt < DateTimeOffset.UtcNow.AddDays(91));
         await db.ApiTokens.ExecuteUpdateAsync(s => s.SetProperty(t => t.ExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
         (await full.GetAsync("/api/v1/secrets")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task LargeVault_IsListedAndSearched()
+    {
+        var admin = await SetupAndLoginAsync();
+        using var scope = _factory!.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var folder = await db.Folders.SingleAsync();
+        var (role, member) = await AddUserWithRoleAsync(db, scope, "member");
+        UseToken(admin);
+        (await Client.PutAsJsonAsync($"/api/v1/folders/{folder.Id}/acl", new { RoleId = role, Permissions = 1 })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        // More than SQL Server's limit of 2,100 parameters, since a member's list is filtered by secret id
+        var content = "name,password\n" + string.Join('\n', Enumerable.Range(0, 2500).Select(i => $"s{i:D4},p"));
+        (await Client.PostAsJsonAsync("/api/v1/import", new { Content = content, FolderId = folder.Id, DryRun = false })).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        UseToken(member);
+        var list = await Client.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/v1/secrets?page=50&pageSize=50");
+        list.GetProperty("totalCount").GetInt32().Should().Be(2500);
+        list.GetProperty("items").GetArrayLength().Should().Be(50);
+        (await SearchAsync("s2499")).Should().ContainSingle();
     }
 
     [Fact]

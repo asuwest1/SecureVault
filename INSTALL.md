@@ -11,7 +11,7 @@ GitHub Actions follows these same steps on Windows Server 2022 for every change.
 |---|---|
 | Windows Server 2022 | |
 | SQL Server 2019 or 2022 | Express is enough. On the same server, unless you follow [section 9](#9-sql-server-on-another-computer). |
-| ASP.NET Core 8 Hosting Bundle | From Microsoft's .NET 8 download page |
+| ASP.NET Core 10 Hosting Bundle | From Microsoft's .NET 10 download page. Keep it updated: it gets security fixes monthly, until November 2028. |
 | PowerShell 7.2 or later | The scripts don't run in Windows PowerShell 5.1 |
 | `sqlcmd` | Comes with SQL Server's tools |
 | IIS, URL Rewrite and Application Request Routing 3.0 | `Install-WindowsFeature Web-Server -IncludeManagementTools`, then the two add-ons from iis.net |
@@ -27,7 +27,7 @@ Only port 443 (and 80, which redirects to it) needs to be reachable. SecureVault
 Download **securevault-release** from the latest *CI* run on `main` in GitHub Actions, and unzip it
 to `C:\Program Files\SecureVault`. It includes the scripts used below.
 
-Or build it, with the .NET 8 SDK and Node.js 20:
+Or build it, with the .NET 10 SDK and Node.js 20:
 
 ```powershell
 dotnet publish src\SecureVault.Api\SecureVault.Api.csproj -c Release -o publish

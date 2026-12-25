@@ -8,9 +8,9 @@ SecureVault is an on-premises, role-based secrets management application. It pro
 
 | Layer | Technology |
 |-------|-----------|
-| Backend | ASP.NET Core 8.0 (C# 12) |
+| Backend | ASP.NET Core 10.0 (C# 14) |
 | Frontend | React 18 + TypeScript 5 + Vite |
-| Database | Microsoft SQL Server 2019/2022 + Entity Framework Core 8 |
+| Database | Microsoft SQL Server 2019/2022 + Entity Framework Core 10 |
 | Auth | JWT Bearer + Argon2id password hashing |
 | Reverse Proxy | IIS (URL Rewrite + ARR 3.0) — TLS termination, security headers |
 | Testing | xUnit + Moq + FluentAssertions + Testcontainers (MSSQL) |
@@ -45,8 +45,8 @@ scripts/        # backup.ps1, restore.ps1, db-setup.sql (T-SQL), securevault-adm
 ## Build & Run
 
 ### Prerequisites
-- .NET 8.0.404 SDK (pinned in `global.json`) — build time
-- ASP.NET Core 8 Hosting Bundle — production host (includes IIS module)
+- .NET 10 SDK (pinned in `global.json`) — build time
+- ASP.NET Core 10 Hosting Bundle — production host (includes IIS module)
 - Node.js 20 — build time
 - Microsoft SQL Server 2019 or 2022 — installed on the production host or a
   reachable database server (LocalDB / SQL Server Express are fine for dev)
