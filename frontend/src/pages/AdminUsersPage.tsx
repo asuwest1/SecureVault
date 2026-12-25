@@ -18,6 +18,7 @@ interface UserResponse {
   roleIds: string[]
   lockedUntil?: string
   mustChangePassword: boolean
+  requireMfa: boolean
 }
 
 export function AdminUsersPage() {
@@ -48,6 +49,13 @@ export function AdminUsersPage() {
     await usersApi.unlock(user.id)
     setNotice(`${user.username} is unlocked.`)
   })
+  const requireMfa = (user: UserResponse) => {
+    if (!user.requireMfa && !confirm(`Require MFA for ${user.username}? They will be signed out.`)) return
+    accountAction.mutate(async () => {
+      await usersApi.update(user.id, { requireMfa: !user.requireMfa })
+      setNotice(`MFA is ${user.requireMfa ? 'no longer individually ' : ''}required for ${user.username}.`)
+    })
+  }
   const resetPassword = (user: UserResponse) => {
     if (!confirm(`Reset ${user.username}'s password? They will be signed out and must choose a new one.`)) return
     accountAction.mutate(async () => {
@@ -136,11 +144,15 @@ export function AdminUsersPage() {
                     <td className="px-4 py-3 text-xs text-muted-foreground">
                       {user.isLdapUser ? 'LDAP' : 'Local'}
                       {user.mfaEnabled && ' + MFA'}
+                      {user.requireMfa && ' (required)'}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-3 text-xs whitespace-nowrap">
                       {user.lockedUntil && (
                         <button className="hover:underline" disabled={accountAction.isPending} onClick={() => unlock(user)}>Unlock</button>
+                      )}
+                      {user.id !== currentUserId && (
+                        <button className="hover:underline" disabled={accountAction.isPending} onClick={() => requireMfa(user)}>{user.requireMfa ? "Don't require MFA" : 'Require MFA'}</button>
                       )}
                       {user.id !== currentUserId && !user.isLdapUser && (
                         <button className="hover:underline" disabled={accountAction.isPending} onClick={() => resetPassword(user)}>Reset password</button>

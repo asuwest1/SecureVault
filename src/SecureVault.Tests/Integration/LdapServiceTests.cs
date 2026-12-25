@@ -50,6 +50,12 @@ public class LdapServiceTests : IAsyncLifetime
             {
                 await Task.Delay(1000);
             }
+            catch (DirectoryUnavailableException ex)
+            {
+                var (output, errors) = await _domain.GetLogsAsync();
+                var log = (output + errors).Split('\n').TakeLast(25);
+                throw new InvalidOperationException("The test domain did not start:\n" + string.Join('\n', log), ex);
+            }
         }
     }
 

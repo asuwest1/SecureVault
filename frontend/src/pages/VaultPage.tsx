@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Search, Plus, LogOut, Shield, Users, FileText } from 'lucide-react'
+import { Search, Plus, LogOut, Shield, Users, FileText, KeyRound } from 'lucide-react'
 import { secretsApi, foldersApi } from '@/api'
 import { useAuth } from '@/hooks/useAuth'
 
@@ -67,6 +67,10 @@ export function VaultPage() {
             <Link to="/audit"
               className="flex items-center gap-2 px-2 py-1.5 rounded text-sm hover:bg-accent">
               <FileText size={14} /> Audit Log
+            </Link>
+            <Link to="/admin/sign-in"
+              className="flex items-center gap-2 px-2 py-1.5 rounded text-sm hover:bg-accent">
+              <KeyRound size={14} /> Sign-in settings
             </Link>
           </div>
         )}

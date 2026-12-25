@@ -12,14 +12,18 @@ import { FirstRunPage } from '@/pages/FirstRunPage'
 import { SecretFormPage } from '@/pages/SecretFormPage'
 import { AccountSecurityPage } from '@/pages/AccountSecurityPage'
 import { ChangePasswordPage } from '@/pages/ChangePasswordPage'
+import { EnrollMfaPage } from '@/pages/EnrollMfaPage'
+import { SignInSettingsPage } from '@/pages/SignInSettingsPage'
 import { NewUserPage } from '@/pages/NewUserPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { isAuthenticated } = useAuth()
   const mustChangePassword = useAuthStore(s => s.mustChangePassword)
+  const mustEnrollMfa = useAuthStore(s => s.mustEnrollMfa)
   if (!isAuthenticated) return <Navigate to="/login" replace />
   if (mustChangePassword) return <Navigate to="/change-password" replace />
+  if (mustEnrollMfa) return <Navigate to="/enroll-mfa" replace />
   return <>{children}</>
 }
 
@@ -54,6 +58,8 @@ export default function App() {
       <Route path="/setup" element={<FirstRunPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/change-password" element={<ChangePasswordPage />} />
+      <Route path="/enroll-mfa" element={<EnrollMfaPage />} />
+      <Route path="/admin/sign-in" element={<RequireAuth><RequireSuperAdmin><SignInSettingsPage /></RequireSuperAdmin></RequireAuth>} />
 
       <Route path="/" element={
         <RequireAuth>

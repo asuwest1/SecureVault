@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { QRCodeSVG } from 'qrcode.react'
 import { apiRequest, authApi, errorMessage } from '@/api'
 import { ChangePasswordForm } from '@/components/ChangePasswordForm'
+import { MfaSetup } from '@/components/MfaSetup'
 import { RecoveryCodes } from '@/components/RecoveryCodes'
-import { decodeJwtPayload, useAuthStore } from '@/stores/authStore'
+import { useAuthStore } from '@/stores/authStore'
 
 interface Token { id: string; name: string; isRevoked: boolean; expiresAt?: string }
 interface Profile { mfaEnabled: boolean; isLdapUser: boolean }
@@ -13,7 +13,6 @@ interface Profile { mfaEnabled: boolean; isLdapUser: boolean }
 export function AccountSecurityPage() {
   const userId = useAuthStore(s => s.userId)
   const cache = useQueryClient()
-  const [uri, setUri] = useState('')
   const [code, setCode] = useState('')
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([])
   const [message, setMessage] = useState('')
@@ -30,18 +29,10 @@ export function AccountSecurityPage() {
     catch (err) { setMessage(errorMessage(err, fallback)) }
     finally { setBusy(false) }
   }
-  const setup = () => run(async () => {
-    setUri((await apiRequest<{ otpAuthUri: string }>('/auth/mfa/setup', { method: 'POST' })).otpAuthUri)
-  }, 'Unable to start MFA setup.')
-  const enable = () => run(async () => {
-    const result = await authApi.enableMfa(code)
-    const payload = decodeJwtPayload(result.accessToken)
-    if (!payload) throw new Error('Invalid token')
-    useAuthStore.getState().setAuth(result.accessToken, payload)
-    setRecoveryCodes(result.recoveryCodes)
-    setUri(''); setCode(''); setMessage('MFA enabled. Other sessions have been signed out.')
-    await cache.invalidateQueries({ queryKey: ['profile', userId] })
-  }, 'Unable to enable MFA. Check the code and try again.')
+  const onEnabled = (codes: string[]) => {
+    setRecoveryCodes(codes)
+    setMessage('MFA enabled. Other sessions have been signed out.')
+  }
   const regenerate = () => run(async () => {
     setRecoveryCodes((await authApi.regenerateRecoveryCodes(code)).recoveryCodes)
     setCode(''); setMessage('Your old recovery codes no longer work.')
@@ -52,7 +43,6 @@ export function AccountSecurityPage() {
     await cache.invalidateQueries({ queryKey: ['api-tokens', userId] })
   }, 'Unable to revoke token.')
 
-  const codeInput = (label: string) => <label className="block">{label}<input value={code} onChange={e => setCode(e.target.value)} inputMode="numeric" maxLength={6} autoComplete="one-time-code" className="block border p-2" /></label>
   const codeReady = /^\d{6}$/.test(code)
 
   return <main className="max-w-xl mx-auto p-6 space-y-4">
@@ -68,22 +58,13 @@ export function AccountSecurityPage() {
 
     <h2 className="text-lg font-semibold">Authenticator app</h2>
     {profile.isError && <p role="alert">Unable to load MFA status.</p>}
-    {recoveryCodes.length > 0 && <RecoveryCodes codes={recoveryCodes} onDone={() => setRecoveryCodes([])} />}
+    {recoveryCodes.length > 0 && <RecoveryCodes codes={recoveryCodes} onDone={() => { setRecoveryCodes([]); void cache.invalidateQueries({ queryKey: ['profile', userId] }) }} />}
     {mfaEnabled && recoveryCodes.length === 0 && <div className="space-y-3">
       <p>MFA is enabled.{remaining.data && ` ${remaining.data.remaining} recovery codes left.`}</p>
-      {codeInput('To get new recovery codes, enter the current code from your app')}
+      <label className="block">To get new recovery codes, enter the current code from your app<input value={code} onChange={e => setCode(e.target.value)} inputMode="numeric" maxLength={6} autoComplete="one-time-code" className="block border p-2" /></label>
       <button disabled={busy || !codeReady} onClick={regenerate} className="border rounded p-2 disabled:opacity-50">Replace recovery codes</button>
     </div>}
-    {profile.data && !mfaEnabled && !uri && <button disabled={busy} onClick={setup} className="border rounded p-2">Set up MFA</button>}
-    {uri && <div className="space-y-3">
-      <p>Scan this with your authenticator app:</p>
-      <QRCodeSVG value={uri} size={192} marginSize={4} title="MFA setup QR code" />
-      <p>Or add a time-based account manually with this setup key:</p>
-      <code className="block break-all p-3 bg-muted">{new URL(uri).searchParams.get('secret')}</code>
-      <p>Keep the QR code and key private.</p>
-      {codeInput('6-digit code')}
-      <button disabled={busy || !codeReady} onClick={enable} className="border rounded p-2 disabled:opacity-50">Enable MFA</button>
-    </div>}
+    {profile.data && !mfaEnabled && recoveryCodes.length === 0 && <MfaSetup onEnabled={onEnabled} />}
 
     <h2 className="text-lg font-semibold">API tokens</h2>
     {tokens.isError && <p role="alert">Unable to load tokens.</p>}

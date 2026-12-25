@@ -30,4 +30,5 @@ samba-tool group addmembers Vault-Readers "IT (Ops)" >/dev/null   # bob is a rea
 samba-tool group addmembers Vault-Readers dave >/dev/null
 samba-tool user disable dave
 echo "directory ready"
-exec samba --foreground --no-process-group --model=single --option="server services = ldap"
+mkdir -p /run/samba
+exec samba --foreground --no-process-group --debug-stdout --model=single --option="server services = ldap"
