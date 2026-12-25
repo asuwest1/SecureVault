@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { flushSync } from 'react-dom'
 import { QRCodeSVG } from 'qrcode.react'
 import { apiRequest, authApi, errorMessage } from '@/api'
 import { decodeJwtPayload, useAuthStore } from '@/stores/authStore'
@@ -24,7 +25,9 @@ export function MfaSetup({ onEnabled }: { onEnabled: (recoveryCodes: string[]) =
     const result = await authApi.enableMfa(code)
     const payload = decodeJwtPayload(result.accessToken)
     if (!payload) throw new Error('Invalid token')
-    onEnabled(result.recoveryCodes)
+    // Render the codes before the new token lands: it lifts the enrollment requirement,
+    // and the page would otherwise redirect without ever showing them
+    flushSync(() => onEnabled(result.recoveryCodes))
     useAuthStore.getState().setAuth(result.accessToken, payload)
   }, 'Unable to enable MFA. Check the code and try again.')
 

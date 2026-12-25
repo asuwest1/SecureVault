@@ -43,7 +43,7 @@ Understanding these terms will help you use SecureVault effectively.
 ## 2. Logging In
 
 1. Navigate to your SecureVault URL (e.g., `https://vault.example.com`).
-2. Enter your **username** and **password**.
+2. Enter your **username** and **password**. If your organization uses directory sign-in, use your Windows username (without the domain or an email address) and Windows password.
 3. Click **Sign In**.
 
 ### Account Lockout
@@ -88,6 +88,8 @@ If you don't have your authenticator, enter one of your recovery codes instead. 
 
 The current session remains signed in; other browser sessions are invalidated.
 MFA is enabled only after the code is verified.
+
+If your organization requires MFA, you are taken to this setup when you sign in, and can't do anything else until it is done.
 
 ### Recovery Codes
 
@@ -330,6 +332,23 @@ Deactivated accounts cannot log in but are retained for audit trail completeness
 
 > **Tip:** Deactivate accounts immediately when an employee leaves the organization.
 
+### Require MFA
+
+Go to **Admin → Sign-in settings** and select **Require MFA for everyone**. You must have MFA yourself first. People already signed in without it are asked to set it up within 15 minutes. To require it for one person only, click **Require MFA** next to them in **Admin → Users**.
+
+API tokens are not affected by MFA.
+
+### Directory (Active Directory) Users
+
+Once directory sign-in is set up on the server (see INSTALL.md), go to **Admin → Sign-in settings** and link each directory group to a role. Members can then sign in; their account is created the first time. Someone in no linked group cannot sign in.
+
+- **Roles follow the groups.** They are updated at each sign-in and every 15 minutes. You can add extra roles by hand; those are kept, but don't replace group membership.
+- **Leavers:** disabling an account in the directory, or removing it from every linked group, ends that person's sessions and API tokens within 15 minutes.
+- **Super Admin** is never granted by a group. Turn it on per user.
+- **Deactivating** a user in SecureVault always wins, whatever the directory says.
+
+Keep at least one local Super Admin, so you can still get in when the directory is unavailable.
+
 ### Unlock a Locked Account
 
 If a user is locked out after 5 failed login attempts:
@@ -360,6 +379,7 @@ Every significant action in SecureVault is recorded in an **append-only audit lo
 - Login attempts (successful and failed), lockouts
 - MFA verification attempts, recovery code use and MFA resets
 - Password changes, password resets and account unlocks
+- Sign-in setting changes and access removed by the directory sync
 - Secret creation, retrieval (value revealed), update, and deletion
 - Role and permission changes
 - User creation, deactivation, and role assignments

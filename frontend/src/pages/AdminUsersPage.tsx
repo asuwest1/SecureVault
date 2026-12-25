@@ -144,7 +144,7 @@ export function AdminUsersPage() {
                     <td className="px-4 py-3 text-xs text-muted-foreground">
                       {user.isLdapUser ? 'LDAP' : 'Local'}
                       {user.mfaEnabled && ' + MFA'}
-                      {user.requireMfa && ' (required)'}
+                      {user.requireMfa && (user.mfaEnabled ? ' (required)' : ', MFA required')}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-3 text-xs whitespace-nowrap">
