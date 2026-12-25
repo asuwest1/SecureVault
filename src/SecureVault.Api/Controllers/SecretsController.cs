@@ -124,11 +124,15 @@ public class SecretsController : ControllerBase
 
         if (secret == null) return NotFound();
 
+        var (userId, roleIds, isSuperAdmin) = GetCallerInfo();
+        var permissions = await _permissions.GetSecretPermissionAsync(
+            userId, roleIds, isSuperAdmin, id, cancellationToken: ct);
+
         // Never expose encrypted fields in metadata response
         return Ok(new SecretDetailResponse(
             secret.Id, secret.Name, secret.Type, secret.FolderId,
             secret.Username, secret.Url, _notes.Get(secret), secret.Tags,
-            secret.CreatedByUserId, secret.CreatedAt, secret.UpdatedAt));
+            secret.CreatedByUserId, secret.CreatedAt, secret.UpdatedAt, permissions));
     }
 
     /// <summary>

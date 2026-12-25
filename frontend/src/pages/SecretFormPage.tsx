@@ -33,6 +33,7 @@ function SecretForm({ secret, folders }: { secret?: SecretDetail; folders: { id:
       const result = secret ? await secretsApi.update(secret.id, payload) : await secretsApi.create(payload)
       await queryClient.invalidateQueries({ queryKey: ['secrets'] })
       await queryClient.invalidateQueries({ queryKey: ['secret', result.id] })
+      await queryClient.invalidateQueries({ queryKey: ['secret-versions', result.id] })
       navigate(`/secrets/${result.id}`)
     } catch { setError('Unable to save. Check the fields and your folder permissions.') }
     finally { setSaving(false) }

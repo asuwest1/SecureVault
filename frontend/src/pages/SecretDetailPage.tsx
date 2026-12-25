@@ -4,12 +4,17 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Trash2, Edit2 } from 'lucide-react'
 import { secretsApi } from '@/api'
 import { RevealButton } from '@/components/vault/RevealButton'
+import { SecretAccess } from '@/components/vault/SecretAccess'
+import { VersionHistory } from '@/components/vault/VersionHistory'
+import { useAuthStore } from '@/stores/authStore'
+import { Permission, parsePermissions } from '@/utils/permissions'
 
 export function SecretDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [error, setError] = useState<string | null>(null)
+  const isSuperAdmin = useAuthStore(s => s.isSuperAdmin)
 
   const { data: secret, isLoading } = useQuery({
     queryKey: ['secret', id],
@@ -21,6 +26,7 @@ export function SecretDetailPage() {
     mutationFn: () => secretsApi.delete(id!),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['secrets'] })
+      queryClient.invalidateQueries({ queryKey: ['deleted-secrets'] })
       navigate('/')
     },
     onError: () => setError('Failed to delete secret.'),
@@ -47,6 +53,10 @@ export function SecretDetailPage() {
     )
   }
 
+  const permissions = parsePermissions(secret.permissions)
+  const canChange = (permissions & Permission.Change) !== 0
+  const canDelete = (permissions & Permission.Delete) !== 0
+
   return (
     <div className="min-h-screen bg-background">
       <div className="max-w-2xl mx-auto p-6">
@@ -56,14 +66,14 @@ export function SecretDetailPage() {
           </Link>
           <h1 className="text-xl font-semibold">{secret.name}</h1>
           <div className="ml-auto flex gap-2">
-            <Link
+            {canChange && <Link
               to={`/secrets/${id}/edit`}
               className="flex items-center gap-1 px-3 py-1.5 rounded text-sm
                          border border-border hover:bg-accent"
             >
               <Edit2 size={14} /> Edit
-            </Link>
-            <button
+            </Link>}
+            {canDelete && <button
               onClick={() => {
                 if (confirm('Delete this secret? It will be recoverable for 30 days.')) {
                   deleteMutation.mutate()
@@ -73,7 +83,7 @@ export function SecretDetailPage() {
                          border border-destructive text-destructive hover:bg-destructive/10"
             >
               <Trash2 size={14} /> Delete
-            </button>
+            </button>}
           </div>
         </div>
 
@@ -113,6 +123,7 @@ export function SecretDetailPage() {
               <dt className="text-sm font-medium text-muted-foreground w-32">Value</dt>
               <dd>
                 <RevealButton
+                  key={secret.updatedAt}
                   secretId={id!}
                   onError={(msg) => setError(msg)}
                 />
@@ -156,6 +167,9 @@ export function SecretDetailPage() {
             </div>
           </dl>
         </div>
+
+        {canChange && <VersionHistory secretId={id!} />}
+        {isSuperAdmin && <SecretAccess secretId={id!} />}
       </div>
     </div>
   )

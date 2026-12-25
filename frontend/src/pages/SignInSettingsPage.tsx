@@ -68,7 +68,7 @@ export function SignInSettingsPage() {
         </li>)}
       </ul>}
       {data.directoryEnabled && data.directoryGroups.length === 0 && <p>No groups yet, so no directory user can sign in.</p>}
-      {data.directoryEnabled && roles.data?.length === 0 && <p>Create a role first.</p>}
+      {data.directoryEnabled && roles.data?.length === 0 && <p><Link to="/admin/roles" className="underline">Create a role</Link> first.</p>}
       {data.directoryEnabled && !!roles.data?.length && <form onSubmit={addGroup} className="flex flex-wrap items-end gap-3">
         <label className="block">Group name<input name="groupName" required maxLength={256} className="block border border-input rounded p-2 bg-background" /></label>
         <label className="block">Role<select name="roleId" required className="block border border-input rounded p-2 bg-background">

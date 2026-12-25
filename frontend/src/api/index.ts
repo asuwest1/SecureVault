@@ -206,6 +206,21 @@ export interface SecretSummary {
 export interface SecretDetail extends SecretSummary {
   notes?: string
   createdByUserId: string
+  permissions?: string
+}
+
+export interface DeletedSecret {
+  id: string
+  name: string
+  deletedAt: string
+  purgeAfter?: string
+}
+
+/** Permissions of one role, in the server's text form; see parsePermissions. */
+export interface AclEntry {
+  roleId: string
+  roleName: string
+  permissions: string
 }
 
 export const secretsApi = {
@@ -243,6 +258,18 @@ export const secretsApi = {
 
   getVersions: (id: string) =>
     apiRequest<Array<{ id: string; versionNumber: number; createdAt: string }>>(`/secrets/${id}/versions`),
+  getVersionValue: (id: string, version: number) =>
+    apiRequest<{ value: string }>(`/secrets/${id}/versions/${version}`),
+  restoreVersion: (id: string, version: number) =>
+    apiRequest<void>(`/secrets/${id}/versions/${version}/restore`, { method: 'POST' }),
+
+  listDeleted: (page: number, pageSize: number) =>
+    apiRequest<{ items: DeletedSecret[]; totalCount: number }>(`/secrets/deleted?page=${page}&pageSize=${pageSize}`),
+  restore: (id: string) =>
+    apiRequest<void>(`/secrets/${id}/restore`, { method: 'POST' }),
+
+  getAcl: (id: string) =>
+    apiRequest<AclEntry[]>(`/secrets/${id}/acl`),
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -267,11 +294,54 @@ export const foldersApi = {
     apiRequest<FolderNode>(`/folders/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   delete: (id: string) =>
     apiRequest<void>(`/folders/${id}`, { method: 'DELETE' }),
+  getAcl: (id: string) => apiRequest<AclEntry[]>(`/folders/${id}/acl`),
+  setAcl: (id: string, roleId: string, permissions: number) =>
+    apiRequest<void>(`/folders/${id}/acl`, { method: 'PUT', body: JSON.stringify({ roleId, permissions }) }),
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Roles API
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface Role {
+  id: string
+  name: string
+  description?: string
+  memberCount: number
+}
+
+export interface RoleImpact {
+  users: { id: string; username: string }[]
+  secrets: { id: string; name: string; isDeleted: boolean; onlyRole: boolean }[]
+  folderCount: number
+  directoryGroups: string[]
+  canDelete: boolean
+}
+
+export const rolesApi = {
+  list: () => apiRequest<Role[]>('/roles'),
+  create: (data: { name: string; description?: string }) =>
+    apiRequest<Role>('/roles', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: string, data: { name: string; description?: string }) =>
+    apiRequest<Role>(`/roles/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  delete: (id: string) => apiRequest<void>(`/roles/${id}`, { method: 'DELETE' }),
+  getImpact: (id: string) => apiRequest<RoleImpact>(`/roles/${id}/impact`),
+  setSecretAcl: (id: string, secretId: string, permissions: number) =>
+    apiRequest<void>(`/roles/${id}/secret-acl`, { method: 'PUT', body: JSON.stringify({ secretId, permissions }) }),
+  removeSecretAcl: (id: string, secretId: string) =>
+    apiRequest<void>(`/roles/${id}/secret-acl/${secretId}`, { method: 'DELETE' }),
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Users API
 // ─────────────────────────────────────────────────────────────────────────────
+
+export interface UserSummary {
+  id: string
+  username: string
+  isActive: boolean
+  roleIds: string[]
+}
 
 export const usersApi = {
   list: () => apiRequest<unknown[]>('/users'),
@@ -288,6 +358,12 @@ export const usersApi = {
     apiRequest<{ temporaryPassword: string }>(`/users/${id}/reset-password`, { method: 'POST' }),
   resetMfa: (id: string) =>
     apiRequest<void>(`/users/${id}/reset-mfa`, { method: 'POST' }),
+  assignRole: (id: string, roleId: string) =>
+    apiRequest<void>(`/users/${id}/roles`, { method: 'POST', body: JSON.stringify({ roleId }) }),
+  removeRole: (id: string, roleId: string) =>
+    apiRequest<void>(`/users/${id}/roles/${roleId}`, { method: 'DELETE' }),
+  createApiToken: (id: string, data: { name: string; expiresAt?: string }) =>
+    apiRequest<{ name: string; token: string }>(`/users/${id}/api-tokens`, { method: 'POST', body: JSON.stringify(data) }),
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
