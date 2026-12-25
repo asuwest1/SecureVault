@@ -1,3 +1,5 @@
+using SecureVault.Core.Enums;
+
 namespace SecureVault.Core.Entities;
 
 public class ApiToken
@@ -6,7 +8,8 @@ public class ApiToken
     public Guid UserId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string TokenHash { get; set; } = string.Empty;
-    public DateTimeOffset? ExpiresAt { get; set; }
+    public ApiTokenScope Scope { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? LastUsedAt { get; set; }
     public bool IsRevoked { get; set; }

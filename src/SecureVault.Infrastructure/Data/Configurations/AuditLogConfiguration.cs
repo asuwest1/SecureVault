@@ -32,7 +32,9 @@ public class AuditLogConfiguration : IEntityTypeConfiguration<AuditLog>
             .HasColumnName("event_time")
             .HasDefaultValueSql("SYSUTCDATETIME()");
 
-        // Detail stored as JSONB — never contains decrypted values, DEK, or nonce
+        builder.Property(a => a.Hash).HasColumnName("hash").HasMaxLength(32);
+
+        // Detail stored as JSON — never contains decrypted values, DEK, or nonce
         builder.Property(a => a.Detail)
             .HasColumnName("detail")
             .HasColumnType("nvarchar(max)")

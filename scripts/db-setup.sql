@@ -63,11 +63,17 @@ EXEC sp_addrolemember N'db_datareader', N'$(AppLogin)';
 EXEC sp_addrolemember N'db_datawriter', N'$(AppLogin)';
 GO
 
+-- Lets the application remove audit entries more than a year old, and nothing newer
+DECLARE @grantTrim nvarchar(max) =
+    N'GRANT EXECUTE ON dbo.trim_audit_log TO ' + QUOTENAME(N'$(AppLogin)');
+EXEC (@grantTrim);
+GO
+
 -- ─────────────────────────────────────────────────────────────────────────────
 -- 4. Audit-log append-only enforcement
 -- The EF Core initial migration installs INSTEAD OF UPDATE/DELETE triggers
--- on dbo.audit_log. They block all UPDATEs and allow DELETE only when the
--- executing principal is a member of db_owner (used by the retention job).
+-- on dbo.audit_log. They block all UPDATEs and allow DELETE only to db_owner,
+-- which dbo.trim_audit_log runs as (used by the retention job).
 -- Verify the triggers exist:
 -- ─────────────────────────────────────────────────────────────────────────────
 IF OBJECT_ID(N'dbo.audit_log', N'U') IS NULL

@@ -19,6 +19,7 @@ public class AppDbContext : DbContext
     public DbSet<FolderAcl> FolderAcls => Set<FolderAcl>();
     public DbSet<ApiToken> ApiTokens => Set<ApiToken>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<AuditChainState> AuditChainStates => Set<AuditChainState>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<MfaRecoveryCode> MfaRecoveryCodes => Set<MfaRecoveryCode>();
     public DbSet<DirectoryGroupMapping> DirectoryGroupMappings => Set<DirectoryGroupMapping>();
@@ -45,6 +46,7 @@ public class AppDbContext : DbContext
         modelBuilder.ApplyConfiguration(new FolderAclConfiguration());
         modelBuilder.ApplyConfiguration(new ApiTokenConfiguration());
         modelBuilder.ApplyConfiguration(new AuditLogConfiguration());
+        modelBuilder.ApplyConfiguration(new AuditChainStateConfiguration());
         modelBuilder.ApplyConfiguration(new RefreshTokenConfiguration());
         modelBuilder.ApplyConfiguration(new MfaRecoveryCodeConfiguration());
         modelBuilder.ApplyConfiguration(new DirectoryGroupMappingConfiguration());

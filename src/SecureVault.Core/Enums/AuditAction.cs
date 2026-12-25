@@ -56,5 +56,7 @@ public enum AuditAction
     SystemBackupCreated = 902,
     SystemBackupRestored = 903,
     SystemSignInPolicyUpdated = 904,
-    SystemNotesEncrypted = 905
+    // 905 was SystemNotesEncrypted, a one-time conversion
+    SystemAuditTrimmed = 906,
+    SystemKeyRotated = 907
 }

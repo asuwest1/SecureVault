@@ -66,9 +66,6 @@ public class SecurityTests : IAsyncLifetime
 
                 builder.ConfigureServices(services =>
                 {
-                    // Tests run this conversion themselves; its retry timer would race them
-                    services.Remove(services.Single(d => d.ImplementationType == typeof(NotesEncryptionJob)));
-
                     services.RemoveAll<DbContextOptions<AppDbContext>>();
                     services.RemoveAll<DbContextOptions>();
                     services.RemoveAll<AppDbContext>();
@@ -596,7 +593,6 @@ public class SecurityTests : IAsyncLifetime
         var other = await CreateSecretAsync(folder.Id, "two");
 
         var row = await db.Secrets.AsNoTracking().SingleAsync(s => s.Id == id);
-        row.LegacyNotes.Should().BeNull();
         Encoding.UTF8.GetString(row.NotesEnc!).Should().NotContain("breakglass");
         (await NotesAsync(url)).Should().Be(text);
         (await SearchAsync("BREAKGLASS")).Should().Equal(id);
@@ -625,41 +621,271 @@ public class SecurityTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task PlaintextNotes_FromOlderVersions_AreConvertedOnce()
+    public async Task AuditLog_ShowsEveryKindOfTampering()
+    {
+        var admin = await SetupAndLoginAsync();
+        using var scope = _factory!.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var chain = scope.ServiceProvider.GetRequiredService<AuditChain>();
+        var folder = await db.Folders.SingleAsync();
+        UseToken(admin);
+        var id = await CreateSecretAsync(folder.Id, "naïve 'quoted' \"name\" 😀");
+        // Characters that JSON and UTF-8 treat specially must hash the same when read back
+        await LoginAsync("bad\u0000 \uFFFD <&> +", "wrong password");
+        await Task.WhenAll(Enumerable.Range(0, 40).Select(_ => RevealAsync($"/api/v1/secrets/{id}/value")));
+
+        var status = await Client.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/v1/audit/verify");
+        status.GetProperty("valid").GetBoolean().Should().BeTrue(status.ToString());
+        status.GetProperty("checked").GetInt64().Should().Be(await db.AuditLogs.LongCountAsync()).And.BeGreaterThan(42);
+        status.GetProperty("unprotected").GetInt64().Should().Be(0);
+
+        // What a database administrator could do. Each is undone before the next.
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE audit_log DISABLE TRIGGER ALL");
+        const string first = "(SELECT MIN(id) FROM audit_log)", last = "(SELECT MAX(id) FROM audit_log)";
+        const string forged = "INSERT INTO audit_log (action, actor_username, event_time, hash) VALUES (201, 'nobody', SYSDATETIMEOFFSET(), 0x00)";
+        foreach (var sql in new[]
+        {
+            $"UPDATE audit_log SET actor_username = 'someone else' WHERE id = {first}",
+            $"UPDATE audit_log SET event_time = DATEADD(SECOND, 1, event_time) WHERE id = {last}",
+            $"UPDATE audit_log SET ip_address = NULL, target_type = ip_address WHERE id = {last}",
+            $"UPDATE audit_log SET detail = '{{}}' WHERE id = {last}",
+            $"UPDATE audit_log SET hash = NULL WHERE id = {last}",
+            $"DELETE FROM audit_log WHERE id = {first}",
+            $"DELETE FROM audit_log WHERE id = {first} + 5",
+            $"DELETE FROM audit_log WHERE id = {last}",
+            forged,
+            $"DELETE FROM audit_log WHERE id = {last}; UPDATE c SET head_id = a.id, head_hash = a.hash FROM audit_chain c, audit_log a WHERE a.id = {last}",
+            $"UPDATE c SET anchor_id = a.id, anchor_hash = a.hash FROM audit_chain c, audit_log a WHERE a.id = {first}; DELETE FROM audit_log WHERE id = {first}",
+            "UPDATE audit_chain SET anchor_id = head_id, anchor_hash = head_hash, anchor_mac = head_mac",
+            "UPDATE audit_chain SET key_enc = 0x" + new string('0', 120),
+            "DELETE FROM audit_chain",
+        })
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            await db.Database.ExecuteSqlRawAsync(sql.Replace("{", "{{").Replace("}", "}}"));
+            (await chain.VerifyAsync(db)).Valid.Should().BeFalse(sql);
+        }
+        (await chain.VerifyAsync(db)).Valid.Should().BeTrue("every change was rolled back");
+
+        // Carrying on afterwards must not hide it, whichever end was changed.
+        foreach (var sql in new[]
+        {
+            $"DELETE FROM audit_log WHERE id = {last}",
+            $"DELETE FROM audit_log WHERE id = {last}; UPDATE c SET head_id = a.id, head_hash = a.hash FROM audit_chain c, audit_log a WHERE a.id = {last}",
+            forged,
+            "DELETE FROM audit_chain",
+        })
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            await db.Database.ExecuteSqlRawAsync(sql);
+            await chain.AppendAsync(db, [new() { Action = Core.Enums.AuditAction.AuthLogout, EventTime = DateTimeOffset.UtcNow }]);
+            (await chain.VerifyAsync(db)).Valid.Should().BeFalse(sql);
+        }
+    }
+
+    [Fact]
+    public async Task Retention_KeepsAYearOfAuditLog_EvenForACompromisedApplication()
+    {
+        using var scope = _factory!.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var chain = scope.ServiceProvider.GetRequiredService<AuditChain>();
+        foreach (var days in new[] { 500, 400, 366, 300, 1 })
+            await chain.AppendAsync(db, [new() { Action = Core.Enums.AuditAction.AuthLogin, EventTime = DateTimeOffset.UtcNow.AddDays(-days) }]);
+
+        // Connect the way production does: as the restricted login that db-setup.sql creates
+        var connection = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(db.Database.GetConnectionString());
+        await RunSetupScriptAsync(db, connection.InitialCatalog, "securevault_app", "App-Password-1!");
+        connection.UserID = "securevault_app";
+        connection.Password = "App-Password-1!";
+        await using var app = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(connection.ConnectionString).Options);
+
+        (await chain.TrimAsync(app, 365)).Should().Be(3);
+        (await chain.TrimAsync(app, 365)).Should().Be(0);
+        var status = await chain.VerifyAsync(app);
+        status.Should().BeEquivalentTo(new { Valid = true, Checked = 3L, Unprotected = 0L }, "two recent entries and one about the trim");
+
+        foreach (var sql in new[] { "DELETE FROM audit_log", "UPDATE audit_log SET ip_address = NULL", "ALTER TABLE audit_log DISABLE TRIGGER ALL" })
+            await app.Invoking(a => a.Database.ExecuteSqlRawAsync(sql)).Should().ThrowAsync<Microsoft.Data.SqlClient.SqlException>(sql);
+        await app.Database.ExecuteSqlRawAsync("EXEC dbo.trim_audit_log 9223372036854775807");
+        (await app.AuditLogs.CountAsync()).Should().Be(3, "the procedure refuses entries less than a year old");
+
+        // A log that has been tampered with is evidence
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE audit_log DISABLE TRIGGER ALL; UPDATE TOP (1) audit_log SET actor_username = 'x'");
+        await chain.Invoking(c => c.TrimAsync(app, 365)).Should().ThrowAsync<InvalidOperationException>().WithMessage("*verification*");
+    }
+
+    [Fact]
+    public async Task NightlyJob_PurgesExpiredTrash_AndRecordsIt()
     {
         var admin = await SetupAndLoginAsync();
         using var scope = _factory!.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var folder = await db.Folders.SingleAsync();
         UseToken(admin);
-        var ids = new List<Guid>();
-        for (var i = 0; i < 205; i++)  // More than one batch
-            ids.Add(await CreateSecretAsync(folder.Id, $"s{i}"));
-        (await Client.DeleteAsync($"/api/v1/secrets/{ids[0]}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
-        await db.Database.ExecuteSqlRawAsync("UPDATE secrets SET notes = CONCAT('old note for ', name)");
-        await db.Database.ExecuteSqlRawAsync("UPDATE secrets SET notes = '' WHERE name = 's2'");
-        (await NotesAsync($"/api/v1/secrets/{ids[1]}")).Should().Be("old note for s1", "it is readable before conversion");
-        (await SearchAsync("note for s1")).Should().Contain(ids[1]);
+        var expired = await CreateSecretAsync(folder.Id, "expired");
+        var recent = await CreateSecretAsync(folder.Id, "recent");
+        for (var i = 0; i < 2; i++)
+            (await Client.PutAsJsonAsync($"/api/v1/secrets/{recent}", new { Value = $"v{i}" })).StatusCode.Should().Be(HttpStatusCode.OK);
+        foreach (var id in new[] { expired, recent })
+            (await Client.DeleteAsync($"/api/v1/secrets/{id}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        await db.Secrets.IgnoreQueryFilters().Where(s => s.Id == expired)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.PurgeAfter, DateTimeOffset.UtcNow.AddMinutes(-1)));
 
-        var scopes = _factory.Services.GetRequiredService<IServiceScopeFactory>();
-        (await NotesEncryptionJob.EncryptAllAsync(scopes, default)).Should().Be(205);
-        (await NotesEncryptionJob.EncryptAllAsync(scopes, default)).Should().Be(0);
+        await _factory.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().OfType<RetentionCleanupJob>().Single().RunAsync(default);
 
-        (await db.Secrets.IgnoreQueryFilters().CountAsync(s => s.LegacyNotes != null)).Should().Be(0);
-        (await NotesAsync($"/api/v1/secrets/{ids[1]}")).Should().Be("old note for s1");
-        (await NotesAsync($"/api/v1/secrets/{ids[2]}")).Should().BeNull();
-        (await Client.PostAsync($"/api/v1/secrets/{ids[0]}/restore", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
-        (await NotesAsync($"/api/v1/secrets/{ids[0]}")).Should().Be("old note for s0", "secrets in the trash are converted too");
-        (await db.AuditLogs.CountAsync(a => a.Action == Core.Enums.AuditAction.SystemNotesEncrypted)).Should().Be(1);
+        (await ListDeletedAsync()).Should().Equal(recent);
+        (await db.SecretVersions.CountAsync()).Should().Be(2);
+        (await db.AuditLogs.CountAsync(a => a.Action == Core.Enums.AuditAction.SecretPurged && a.TargetId == expired)).Should().Be(1);
+    }
 
-        // Notes written by an older version after a rollback replace the encrypted ones.
-        await db.Database.ExecuteSqlRawAsync("UPDATE secrets SET notes = 'newer' WHERE name = 's1'");
-        (await NotesEncryptionJob.EncryptAllAsync(scopes, default)).Should().Be(1);
-        (await NotesAsync($"/api/v1/secrets/{ids[1]}")).Should().Be("newer");
+    [Fact]
+    public async Task ApiTokens_AreLimitedByScopeAndLifetime()
+    {
+        var admin = await SetupAndLoginAsync();
+        using var scope = _factory!.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var folder = await db.Folders.SingleAsync();
+        var adminId = (await db.Users.SingleAsync()).Id;
+        var (_, memberToken) = await AddUserWithRoleAsync(db, scope, "member");
+        var memberId = (await db.Users.SingleAsync(u => u.Username == "member")).Id;
+        UseToken(admin);
+        var secret = await CreateSecretAsync(folder.Id, "s");
 
-        // Undoing the migration would lose the notes, so it is refused.
-        var act = () => db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>().MigrateAsync("20261225180000_DirectorySignIn");
-        await act.Should().ThrowAsync<Microsoft.Data.SqlClient.SqlException>().WithMessage("*Encrypted notes*");
+        async Task<HttpResponseMessage> CreateAsync(Guid user, object body) => await Client.PostAsJsonAsync($"/api/v1/users/{user}/api-tokens", body);
+        (await CreateAsync(adminId, new { Name = "t", ExpiresAt = DateTimeOffset.UtcNow.AddDays(400) })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await CreateAsync(memberId, new { Name = "t", Scope = "Admin" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        UseToken(memberToken);
+        (await CreateAsync(memberId, new { Name = "t", Scope = "Admin" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        UseToken(admin);
+
+        async Task<HttpClient> TokenClientAsync(string? scopeName)
+        {
+            var response = await CreateAsync(adminId, scopeName == null ? new { Name = "t" } : new { Name = "t", Scope = scopeName });
+            response.StatusCode.Should().Be(HttpStatusCode.Created);
+            var client = _factory!.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Api-Token",
+                (await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("token").GetString());
+            return client;
+        }
+        var update = new { Name = "renamed" };
+        async Task ExpectAsync(HttpClient client, HttpStatusCode write, HttpStatusCode manage)
+        {
+            (await client.GetAsync($"/api/v1/secrets/{secret}/value")).StatusCode.Should().Be(HttpStatusCode.OK);
+            (await client.GetAsync("/api/v1/folders")).StatusCode.Should().Be(HttpStatusCode.OK);
+            (await client.PutAsJsonAsync($"/api/v1/secrets/{secret}", update)).StatusCode.Should().Be(write);
+            (await client.GetAsync("/api/v1/users")).StatusCode.Should().Be(manage);
+            (await client.GetAsync("/api/v1/audit")).StatusCode.Should().Be(manage);
+            (await client.PutAsJsonAsync($"/api/v1/folders/{folder.Id}", update)).StatusCode.Should().Be(manage);
+            // Whatever its scope, a token can't create another
+            (await client.PostAsJsonAsync($"/api/v1/users/{adminId}/api-tokens", update)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        }
+        await ExpectAsync(await TokenClientAsync(null), HttpStatusCode.Forbidden, HttpStatusCode.Forbidden);
+        await ExpectAsync(await TokenClientAsync("ReadWrite"), HttpStatusCode.OK, HttpStatusCode.Forbidden);
+        var full = await TokenClientAsync("Admin");
+        await ExpectAsync(full, HttpStatusCode.OK, HttpStatusCode.OK);
+
+        (await db.ApiTokens.AsNoTracking().ToListAsync()).Should().OnlyContain(t => t.ExpiresAt < DateTimeOffset.UtcNow.AddDays(91));
+        await db.ApiTokens.ExecuteUpdateAsync(s => s.SetProperty(t => t.ExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
+        (await full.GetAsync("/api/v1/secrets")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task MasterKeyRotation_KeepsEverythingReadable_AndCanBeResumed()
+    {
+        var admin = await SetupAndLoginAsync();
+        using var scope = _factory!.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var folder = await db.Folders.SingleAsync();
+        UseToken(admin);
+        var kept = await CreateSecretAsync(folder.Id, "first");
+        var trashed = await CreateSecretAsync(folder.Id, "trashed");
+        (await Client.PutAsJsonAsync($"/api/v1/secrets/{kept}", new { Value = "second", Notes = "a note" })).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Client.DeleteAsync($"/api/v1/secrets/{trashed}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var mfa = scope.ServiceProvider.GetRequiredService<IEncryptionService>().EncryptWithMek([1, 2, 3]);
+        await db.Users.ExecuteUpdateAsync(s => s.SetProperty(u => u.MfaSecretEnc, mfa));
+
+        var loggers = scope.ServiceProvider.GetRequiredService<ILoggerFactory>();
+        var rotation = new MasterKeyRotation(loggers);
+        var original = await File.ReadAllBytesAsync(_mekFilePath);
+
+        // The wrong key file changes nothing
+        var wrong = Path.GetTempFileName();
+        await File.WriteAllBytesAsync(wrong, RandomNumberGenerator.GetBytes(32));
+        await rotation.Invoking(x => x.RunAsync(db, wrong)).Should().ThrowAsync<InvalidOperationException>().WithMessage("Neither*");
+
+        async Task ExpectReadableAsync()
+        {
+            using var encryption = new EncryptionService(_mekFilePath, loggers.CreateLogger<EncryptionService>());
+            var chain = new AuditChain(encryption, loggers.CreateLogger<AuditChain>());
+            string Text(byte[] value, byte[] dek, byte[] nonce) => Encoding.UTF8.GetString(encryption.Decrypt(value, nonce, encryption.UnwrapDek(dek)));
+            var secrets = await db.Secrets.IgnoreQueryFilters().AsNoTracking().ToListAsync();
+            secrets.Select(s => Text(s.ValueEnc, s.DekEnc, s.Nonce)).Should().BeEquivalentTo("second", "trashed");
+            new SecretNotes(encryption).Get(secrets.Single(s => s.Id == kept)).Should().Be("a note");
+            var version = await db.SecretVersions.AsNoTracking().SingleAsync();
+            Text(version.ValueEnc, version.DekEnc, version.Nonce).Should().Be("first");
+            encryption.DecryptWithMek((await db.Users.AsNoTracking().SingleAsync()).MfaSecretEnc!).Should().Equal(1, 2, 3);
+            (await chain.VerifyAsync(db)).Valid.Should().BeTrue();
+        }
+
+        var old = await rotation.RunAsync(db, _mekFilePath);
+        (await File.ReadAllBytesAsync(old)).Should().Equal(original);
+        (await File.ReadAllBytesAsync(_mekFilePath)).Should().NotEqual(original);
+        await ExpectReadableAsync();
+
+        // A service still running with the old key can't write anything the new one can't read
+        (await Client.PostAsJsonAsync("/api/v1/secrets", new { Name = "late", Value = "v", Type = 1, FolderId = folder.Id }))
+            .StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        (await db.Secrets.CountAsync()).Should().Be(1);
+
+        // Stopped after the database changed but before the files were swapped
+        File.Move(_mekFilePath, _mekFilePath + ".new");
+        File.Move(old, _mekFilePath);
+        File.Delete(await rotation.RunAsync(db, _mekFilePath));
+        await ExpectReadableAsync();
+        (await db.AuditLogs.CountAsync(a => a.Action == Core.Enums.AuditAction.SystemKeyRotated)).Should().Be(1, "it only had to finish");
+    }
+
+    [Fact]
+    public async Task Import_CreatesFoldersAndSecrets_Once()
+    {
+        var admin = await SetupAndLoginAsync();
+        using var scope = _factory!.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var folder = await db.Folders.SingleAsync();
+        const string content = "name,username,password,notes,folder\nrouter,root,hunter2hunter2,rack 4,Net/Core\nswitch,,pw,,net\njust notes,,,combination 1234,\nnothing,,,,\nROUTER,ROOT,other,,Net/Core";
+        async Task<System.Text.Json.JsonElement> ImportAsync(bool dryRun)
+        {
+            var response = await Client.PostAsJsonAsync("/api/v1/import", new { Content = content, FolderId = folder.Id, DryRun = dryRun });
+            response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+            return await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        }
+
+        var (_, member) = await AddUserWithRoleAsync(db, scope, "member");
+        UseToken(member);
+        (await Client.PostAsJsonAsync("/api/v1/import", new { Content = content, FolderId = folder.Id })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        UseToken(admin);
+        var preview = await ImportAsync(dryRun: true);
+        preview.GetProperty("secrets").GetInt32().Should().Be(3);
+        preview.GetProperty("existing").GetInt32().Should().Be(1);
+        preview.GetProperty("newFolders").EnumerateArray().Select(f => f.GetString()).Should().Equal("Net", "Net / Core");
+        preview.GetProperty("skipped").EnumerateArray().Single().GetString().Should().Contain("no password or notes");
+        (await db.Secrets.CountAsync()).Should().Be(0);
+
+        (await ImportAsync(dryRun: false)).GetProperty("secrets").GetInt32().Should().Be(3);
+        (await ImportAsync(dryRun: false)).GetProperty("secrets").GetInt32().Should().Be(0);
+        (await db.Folders.CountAsync()).Should().Be(3);
+
+        var router = (await SearchAsync("rack 4")).Single();
+        (await RevealAsync($"/api/v1/secrets/{router}/value")).Should().Be("hunter2hunter2");
+        var note = await db.Secrets.AsNoTracking().SingleAsync(s => s.Name == "just notes");
+        (note.Type, note.FolderId).Should().Be((Core.Enums.SecretType.Note, folder.Id));
+        (await RevealAsync($"/api/v1/secrets/{note.Id}/value")).Should().Be("combination 1234");
+
+        var audit = await db.AuditLogs.AsNoTracking().ToListAsync();
+        audit.Count(a => a.Action == Core.Enums.AuditAction.SecretImported).Should().Be(3);
+        System.Text.Json.JsonSerializer.Serialize(audit).Should().NotContain("hunter2");
+        (await scope.ServiceProvider.GetRequiredService<AuditChain>().VerifyAsync(db)).Valid.Should().BeTrue();
     }
 
     [Fact]
@@ -985,6 +1211,22 @@ public class SecurityTests : IAsyncLifetime
 
     private async Task<string?> RevealAsync(string url) =>
         (await Client.GetFromJsonAsync<System.Text.Json.JsonElement>(url)).GetProperty("value").GetString();
+
+    /// <summary>Runs scripts/db-setup.sql as sqlcmd would.</summary>
+    private static async Task RunSetupScriptAsync(AppDbContext db, string database, string login, string password)
+    {
+        var script = (await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "db-setup.sql")))
+            .Replace("$(DbName)", database).Replace("$(AppLogin)", login).Replace("$(AppPassword)", password);
+        await using var connection = new Microsoft.Data.SqlClient.SqlConnection(db.Database.GetConnectionString());
+        await connection.OpenAsync();
+        foreach (var batch in System.Text.RegularExpressions.Regex.Split(script, @"^GO\s*$", System.Text.RegularExpressions.RegexOptions.Multiline))
+        {
+            var sql = string.Join('\n', batch.Split('\n').Where(line => !line.StartsWith(':')));
+            if (string.IsNullOrWhiteSpace(sql)) continue;
+            await using var command = new Microsoft.Data.SqlClient.SqlCommand(sql, connection);
+            await command.ExecuteNonQueryAsync();
+        }
+    }
 
     private static async Task<List<string>> RunImpactReportAsync(AppDbContext db)
     {

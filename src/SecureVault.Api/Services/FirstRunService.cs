@@ -4,6 +4,7 @@ using SecureVault.Core.Enums;
 using SecureVault.Core.Interfaces;
 using SecureVault.Core.Security;
 using SecureVault.Infrastructure.Data;
+using SecureVault.Infrastructure.Services;
 
 namespace SecureVault.Api.Services;
 
@@ -20,13 +21,13 @@ public class FirstRunService
 
     private readonly IDbContextFactory<AppDbContext> _dbFactory;
     private readonly IEncryptionService _encryption;
-    private readonly IAuditService _audit;
+    private readonly AuditChain _audit;
     private readonly ILogger<FirstRunService> _logger;
 
     public FirstRunService(
         IDbContextFactory<AppDbContext> dbFactory,
         IEncryptionService encryption,
-        IAuditService audit,
+        AuditChain audit,
         ILogger<FirstRunService> logger)
     {
         _dbFactory = dbFactory;
@@ -102,9 +103,8 @@ public class FirstRunService
 
             var state = await db.SystemStates.SingleAsync(s => s.Id == 1, ct);
             state.IsInitialized = true;
-            db.AuditLogs.Add(new AuditLog { Action = AuditAction.SystemInitialized,
-                ActorUserId = admin.Id, ActorUsername = admin.Username, EventTime = DateTimeOffset.UtcNow });
-            await db.SaveChangesAsync(ct);
+            await _audit.AppendAsync(db, [new AuditLog { Action = AuditAction.SystemInitialized,
+                ActorUserId = admin.Id, ActorUsername = admin.Username, EventTime = DateTimeOffset.UtcNow }], ct);
             await transaction.CommitAsync(ct);
 
             _logger.LogInformation("SecureVault initialization complete. Admin user: {Username}", adminUsername);

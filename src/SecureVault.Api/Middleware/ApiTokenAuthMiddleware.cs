@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using SecureVault.Core.Enums;
 using SecureVault.Infrastructure.Data;
 
 namespace SecureVault.Api.Middleware;
@@ -38,7 +39,7 @@ public class ApiTokenAuthMiddleware
                         t.TokenHash == tokenHash &&
                         !t.IsRevoked &&
                         t.User.IsActive &&
-                        (t.ExpiresAt == null || t.ExpiresAt > DateTimeOffset.UtcNow));
+                        t.ExpiresAt > DateTimeOffset.UtcNow);
 
                 if (apiToken != null)
                 {
@@ -46,6 +47,13 @@ public class ApiTokenAuthMiddleware
                     await db.ApiTokens
                         .Where(t => t.Id == apiToken.Id)
                         .ExecuteUpdateAsync(s => s.SetProperty(t => t.LastUsedAt, DateTimeOffset.UtcNow));
+
+                    if (!IsAllowed(apiToken.Scope, context.Request))
+                    {
+                        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                        await context.Response.WriteAsJsonAsync(new { error = $"This API token's access is {apiToken.Scope}, which does not allow this request." });
+                        return;
+                    }
 
                     var claims = new List<Claim>
                     {
@@ -65,6 +73,17 @@ public class ApiTokenAuthMiddleware
         }
 
         await _next(context);
+    }
+
+    private static bool IsAllowed(ApiTokenScope scope, HttpRequest request)
+    {
+        if (scope == ApiTokenScope.Admin) return true;
+
+        var secrets = request.Path.StartsWithSegments("/api/v1/secrets");
+        var reading = HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method);
+        return reading
+            ? secrets || request.Path.StartsWithSegments("/api/v1/folders")
+            : secrets && scope == ApiTokenScope.ReadWrite;
     }
 
     private static string ComputeHash(string input)
