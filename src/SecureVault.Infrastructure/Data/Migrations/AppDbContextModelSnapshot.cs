@@ -401,10 +401,18 @@ namespace SecureVault.Infrastructure.Data.Migrations
                         .HasColumnType("varbinary(max)")
                         .HasColumnName("nonce");
 
-                    b.Property<string>("Notes")
+                    b.Property<string>("LegacyNotes")
                         .HasMaxLength(4096)
                         .HasColumnType("nvarchar(max)")
                         .HasColumnName("notes");
+
+                    b.Property<byte[]>("NotesDekEnc")
+                        .HasColumnType("varbinary(max)")
+                        .HasColumnName("notes_dek_enc");
+
+                    b.Property<byte[]>("NotesEnc")
+                        .HasColumnType("varbinary(max)")
+                        .HasColumnName("notes_enc");
 
                     b.Property<DateTimeOffset?>("PurgeAfter")
                         .HasColumnType("datetimeoffset")

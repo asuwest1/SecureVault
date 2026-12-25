@@ -343,3 +343,32 @@ through a nested group can; and disabling a test account in AD ends its session 
 If sign-in says the directory is unavailable, the service log has the reason.
 
 Keep at least one local Super Admin for when AD is unavailable.
+
+## Encrypted notes (December 2026)
+
+Notes on secrets used to be stored as readable text. They are now encrypted like secret values.
+Existing notes, including those of secrets in the trash, are encrypted when the new version first
+starts. The vault stays usable meanwhile.
+
+1. **Test a backup first.** Run `scripts\backup.ps1`, then restore it on a **test server** and check
+   that secrets and notes can be read. This change cannot be undone by reverting the migration; going
+   back means restoring that backup.
+2. Stop the service, apply the `EncryptedNotes` migration with `dotnet ef database update`, deploy, and
+   start the service.
+3. **Confirm it finished.** This should return 0. If it doesn't within a few minutes, check the service log.
+
+   ```sql
+   SELECT COUNT(*) FROM secrets WHERE notes IS NOT NULL;
+   ```
+
+   The audit log also shows a `SystemNotesEncrypted` entry with the number converted, if there were any.
+4. **Clear leftovers.** SQL Server can keep old text in freed space inside the database file. As a
+   `sysadmin`, in a quiet period:
+
+   ```sql
+   EXEC sp_clean_db_free_space @dbname = N'securevault';
+   ```
+
+5. **Retire old backups.** Backups made before this step, and transaction log backups that span it, still
+   contain readable notes. `backup.ps1` files are themselves encrypted; SQL Server's own backups may not
+   be. Once a new backup is made and tested, delete the old ones when your retention rules allow.

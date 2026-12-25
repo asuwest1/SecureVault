@@ -50,6 +50,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 // Services — Core & Infrastructure
 // ─────────────────────────────────────────────────────────────────────────────
 builder.Services.AddSingleton<IEncryptionService, EncryptionService>();
+builder.Services.AddSingleton<SecretNotes>();
 builder.Services.AddScoped<IAuditService, AuditService>();
 builder.Services.AddScoped<IPermissionService, PermissionService>();
 builder.Services.AddSingleton<SyslogForwarder>();
@@ -69,6 +70,9 @@ if (useDirectory)
 
 // Background job for retention/cleanup
 builder.Services.AddHostedService<RetentionCleanupJob>();
+
+// One-time encryption of notes stored in plaintext by older versions
+builder.Services.AddHostedService<NotesEncryptionJob>();
 
 // ─────────────────────────────────────────────────────────────────────────────
 // JWT Authentication — RS256, no clock skew

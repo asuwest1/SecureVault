@@ -155,7 +155,8 @@ dotnet ef migrations add <Name> --output-dir Data/Migrations \
 - **LDAP/AD in v1.0:** Enabled with `Auth__Mode=ldap`. `LdapServiceTests` runs against a real Samba AD domain in Docker.
 - **HTTPS response compression disabled:** Mitigation for CRIME/BREACH attacks (`urlCompression`/`httpCompression` cleared in `scripts/iis-web.config`).
 - **Tags column:** SQL Server has no native array type, so `Secret.Tags` is serialized via an EF Core `ValueConverter` to a U+001F-delimited `nvarchar(2048)`. Tag values may not contain U+001F.
-- **Full-text search:** SQL Server's full-text catalog is optional and not always installed; the application performs LIKE-based search on `name`/`username`/`notes` instead.
+- **Full-text search:** SQL Server's full-text catalog is optional and not always installed; the application performs LIKE-based search on `name`/`username` instead. Notes are encrypted, so they are decrypted and searched in memory.
+- **Secret notes:** Encrypted with their own DEK (`notes_enc`, `notes_dek_enc`). Always go through `SecretNotes`; the plaintext `notes` column is only for rows from before December 2026.
 - **Recursive ACL CTE:** SQL Server doesn't support the `WITH RECURSIVE` keyword. `PermissionService` uses the standard T-SQL recursive CTE form and inlines role-id parameters as `IN (@p1, @p2, ...)` since EF Core's `SqlQueryRaw` cannot expand collections.
 
 ---

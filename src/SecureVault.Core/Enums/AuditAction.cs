@@ -55,5 +55,6 @@ public enum AuditAction
     SystemKeyLoaded = 901,
     SystemBackupCreated = 902,
     SystemBackupRestored = 903,
-    SystemSignInPolicyUpdated = 904
+    SystemSignInPolicyUpdated = 904,
+    SystemNotesEncrypted = 905
 }

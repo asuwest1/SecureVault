@@ -8,7 +8,15 @@ public class Secret
     public string Name { get; set; } = string.Empty;
     public string? Username { get; set; }
     public string? Url { get; set; }
-    public string? Notes { get; set; }
+
+    /// <summary>
+    /// Plaintext notes from older versions. Always null once NotesEncryptionJob has run.
+    /// Read and write notes through SecretNotes, never directly.
+    /// </summary>
+    public string? LegacyNotes { get; set; }
+    public byte[]? NotesEnc { get; set; }
+    public byte[]? NotesDekEnc { get; set; }
+
     public SecretType Type { get; set; }
     public string TagsSerialized { get; set; } = string.Empty;
     public string[] Tags
