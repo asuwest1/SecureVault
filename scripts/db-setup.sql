@@ -4,8 +4,9 @@
 -- Expects three sqlcmd variables. AppPassword is only used for a SQL login; give
 -- it any value for a Windows account.
 --
--- Example, with the service's own Windows account:
---   sqlcmd -S localhost -E -C -b -i db-setup.sql -v DbName="securevault" AppLogin="NT SERVICE\SecureVault" AppPassword="unused"
+-- securevault-admin.ps1 migrate runs this for the service's own Windows account.
+-- Example for a SQL login:
+--   sqlcmd -S dbserver -E -C -b -i db-setup.sql -v DbName=securevault AppLogin=securevault_app AppPassword=...
 --
 -- NOTE: Run AFTER `securevault-admin.ps1 migrate` has created the schema —
 -- the audit-log immutability triggers are created by the EF migration; this

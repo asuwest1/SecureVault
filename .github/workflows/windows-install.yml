@@ -63,8 +63,6 @@ jobs:
           cd 'C:\Program Files\SecureVault\scripts'
           .\install-windows-service.ps1 -HostName vault.test
           .\securevault-admin.ps1 migrate
-          sqlcmd -S localhost -E -C -b -i db-setup.sql -v DbName="securevault" AppLogin="NT SERVICE\SecureVault" AppPassword="unused"
-          if ($LASTEXITCODE -ne 0) { throw 'db-setup.sql failed' }
           Start-Service SecureVault
           Invoke-RestMethod http://localhost:8080/api/v1/setup/status -MaximumRetryCount 15 -RetryIntervalSec 2
 

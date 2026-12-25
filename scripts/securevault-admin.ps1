@@ -5,8 +5,9 @@
     Creates or updates the database, or replaces the master key.
 
 .DESCRIPTION
-    migrate     Creates the database if needed and brings it up to date. Run it on install and
-                on every update, while the service is stopped.
+    migrate     Creates the database if needed, brings it up to date, and gives the service's
+                Windows account the access it needs (db-setup.sql). Run it on install and on
+                every update.
     rotate-key  Replaces the master key. Stops the service while it works. Take a backup first.
                 If it is interrupted, run it again: it finishes the job.
 
@@ -39,6 +40,21 @@ if ($wasRunning) { Stop-Service -Name $ServiceName }
 
 & dotnet (Join-Path $InstallDir 'SecureVault.Api.dll') $Command
 if ($LASTEXITCODE -ne 0) { throw "$Command failed. The service was left stopped." }
+
+if ($Command -eq 'migrate') {
+    $connection = [Data.Common.DbConnectionStringBuilder]::new()
+    $connection.set_ConnectionString([Environment]::GetEnvironmentVariable('ConnectionStrings__Default'))
+    if ($connection.ContainsKey('Integrated Security')) {
+        # Passed as environment variables, because the space in the name defeats sqlcmd -v
+        $env:DbName = $connection['Database']
+        $env:AppLogin = "NT SERVICE\$ServiceName"
+        $env:AppPassword = 'unused'
+        & sqlcmd -S $connection['Server'] -E -C -b -i (Join-Path $PSScriptRoot 'db-setup.sql')
+        if ($LASTEXITCODE -ne 0) { throw 'Could not give the service access to the database. It was left stopped.' }
+    } else {
+        Write-Warning 'The settings file uses a SQL login. Run db-setup.sql for it, as INSTALL.md describes.'
+    }
+}
 
 if ($wasRunning) { Start-Service -Name $ServiceName }
 if ($Command -eq 'rotate-key') {
