@@ -50,6 +50,8 @@ jobs:
         run: |
           dotnet publish src\SecureVault.Api\SecureVault.Api.csproj -c Release -o publish
           if ($LASTEXITCODE -ne 0) { throw 'publish failed' }
+          New-Item -ItemType Directory -Force publish\wwwroot | Out-Null
+          Copy-Item -Recurse -Force frontend\dist\* publish\wwwroot\
           Copy-Item -Recurse scripts publish\scripts
           New-Item -ItemType Directory -Force 'C:\Program Files\SecureVault' | Out-Null
           Copy-Item -Recurse -Force publish\* 'C:\Program Files\SecureVault\'

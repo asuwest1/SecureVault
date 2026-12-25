@@ -174,6 +174,9 @@ builder.Services.AddAuthorization(options =>
 // ─────────────────────────────────────────────────────────────────────────────
 builder.Services.AddMemoryCache();
 builder.Services.Configure<IpRateLimitOptions>(builder.Configuration.GetSection("IpRateLimiting"));
+// By default the limiter believes an X-Real-IP header, which any caller can make up. The
+// connection's address is already the real one, thanks to UseForwardedHeaders.
+builder.Services.PostConfigure<IpRateLimitOptions>(options => options.RealIpHeader = "");
 builder.Services.Configure<ClientRateLimitOptions>(builder.Configuration.GetSection("ClientRateLimiting"));
 builder.Services.AddInMemoryRateLimiting();
 builder.Services.AddSingleton<IRateLimitConfiguration, RateLimitConfiguration>();
