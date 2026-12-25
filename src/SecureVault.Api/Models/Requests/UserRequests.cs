@@ -12,7 +12,8 @@ public record CreateUserRequest(
 public record UpdateUserRequest(
     string? Email = null,
     bool? IsActive = null,
-    bool? IsSuperAdmin = null
+    bool? IsSuperAdmin = null,
+    bool? RequireMfa = null
 );
 
 public record AssignRoleRequest([Required] Guid RoleId);

@@ -32,7 +32,7 @@ public class TokenService
     }
 
     public (string token, DateTimeOffset expiresAt) GenerateAccessToken(
-        User user, IEnumerable<Guid> roleIds)
+        User user, IEnumerable<Guid> roleIds, bool mustEnrollMfa = false)
     {
         var claims = new List<Claim>
         {
@@ -44,6 +44,7 @@ public class TokenService
             new("is_super_admin", user.IsSuperAdmin.ToString().ToLower()),
         };
         if (user.MustChangePassword) claims.Add(new Claim("must_change_password", "true"));
+        if (mustEnrollMfa) claims.Add(new Claim("must_enroll_mfa", "true"));
 
         foreach (var roleId in roleIds)
             claims.Add(new Claim("role_ids", roleId.ToString()));

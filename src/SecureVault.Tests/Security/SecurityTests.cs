@@ -472,6 +472,111 @@ public class SecurityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task DirectoryUsers_GetRolesFromGroups_AndLoseAccessWithThem()
+    {
+        var directory = new FakeDirectory();
+        var alice = directory.Add("alice", "Vault-Readers");
+        var bob = directory.Add("bob", "Vault-Readers");
+        directory.Add("carol", "Other");
+        directory.Add("secadmin", "Vault-Readers");  // Same name as the local administrator
+        var admin = await SetupAndLoginAsync();
+        await using var app = _factory!.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<ILdapService>(directory)));
+        _client = app.CreateClient();
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        const string settings = "/api/v1/settings/sign-in";
+        UseToken(admin);
+        var role = await (await Client.PostAsJsonAsync("/api/v1/roles", new { Name = "Readers" })).Content.ReadFromJsonAsync<SecretResult>();
+        (await Client.PostAsJsonAsync($"{settings}/directory-groups", new { GroupName = "Typo", RoleId = role!.Id })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Client.PostAsJsonAsync($"{settings}/directory-groups", new { GroupName = "vault-readers", RoleId = role.Id })).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Only members of a mapped group get an account; a local account is never taken over.
+        (await LoginAsync("carol", FakeDirectory.Password)).Should().BeNull();
+        (await db.Users.AnyAsync(u => u.Username == "carol")).Should().BeFalse();
+        (await LoginAsync("secadmin", FakeDirectory.Password)).Should().BeNull();
+        var token = (await LoginAsync("alice", FakeDirectory.Password))!;
+        var user = await db.Users.Include(u => u.UserRoles).AsNoTracking().SingleAsync(u => u.Username == "alice");
+        user.Should().Match<Core.Entities.User>(u => u.IsLdapUser && !u.IsSuperAdmin && u.DirectoryId == alice.Id && u.Email == "alice@corp.test");
+        user.UserRoles.Should().ContainSingle(r => r.RoleId == role.Id && r.FromDirectory);
+        (await Client.DeleteAsync($"/api/v1/users/{user.Id}/roles/{role.Id}")).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        UseToken(token);
+        (await Client.GetAsync("/api/v1/secrets")).StatusCode.Should().Be(HttpStatusCode.OK);
+        var apiToken = (await (await Client.PostAsJsonAsync($"/api/v1/users/{user.Id}/api-tokens", new { Name = "ci" }))
+            .Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("token").GetString();
+        (await LoginAsync("bob", FakeDirectory.Password)).Should().NotBeNull();
+
+        // Everyone missing at once looks like a misconfiguration, so nobody is cut off.
+        Task SyncAsync() => InScopeAsync(app.Services, s => s.GetRequiredService<DirectoryAccountService>().SyncAllAsync(directory, default));
+        directory.Hidden = true;
+        await SyncAsync();
+        directory.Hidden = false;
+        (await Client.GetAsync("/api/v1/secrets")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Disabling one person ends their session and API token, and nobody else's.
+        directory.Remove(alice);
+        await SyncAsync();
+        (await Client.GetAsync("/api/v1/secrets")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        Client.DefaultRequestHeaders.Authorization = null;
+        Client.DefaultRequestHeaders.Add("X-Api-Token", apiToken);
+        (await Client.GetAsync("/api/v1/secrets")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        Client.DefaultRequestHeaders.Remove("X-Api-Token");
+        (await db.UserRoles.CountAsync(r => r.FromDirectory)).Should().Be(1, "bob keeps his role");
+        (await db.AuditLogs.CountAsync(a => a.Action == Core.Enums.AuditAction.UserDirectoryAccessRemoved)).Should().Be(1);
+
+        // A new person given the old username does not inherit the account.
+        directory.Add("alice", "Vault-Readers");
+        (await LoginAsync("alice", FakeDirectory.Password)).Should().BeNull();
+
+        // Signing in follows a rename, but never reactivates a deactivated account.
+        directory.Rename(bob, "robert");
+        (await LoginAsync("robert", FakeDirectory.Password)).Should().NotBeNull();
+        var robert = await db.Users.SingleAsync(u => u.DirectoryId == bob.Id);
+        robert.Username.Should().Be("robert");
+        robert.IsActive = false;
+        await db.SaveChangesAsync();
+        (await LoginAsync("robert", FakeDirectory.Password)).Should().BeNull();
+        (await db.Users.AsNoTracking().SingleAsync(u => u.Id == robert.Id)).IsActive.Should().BeFalse();
+
+        directory.Down = true;
+        (await Client.PostAsJsonAsync("/api/v1/auth/login", new { Username = "someone", Password = "x" }))
+            .StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await LoginAsync("secadmin", "SecAdmin123!")).Should().NotBeNull("local accounts work without the directory");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MandatoryMfa_AllowsOnlyEnrollment_UntilItIsSetUp(bool everyone)
+    {
+        var admin = await SetupAndLoginAsync();
+        using var scope = _factory!.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        UseToken(admin);
+        var created = await Client.PostAsJsonAsync("/api/v1/users", new { Username = "erin", Email = "erin@test.com", Password = "ErinPassword123!" });
+        var id = (await created.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("id").GetGuid();
+        if (everyone)
+        {
+            (await Client.PutAsJsonAsync("/api/v1/settings/sign-in", new { RequireMfa = true }))
+                .StatusCode.Should().Be(HttpStatusCode.Conflict, "the administrator has no MFA yet");
+            await db.Users.Where(u => u.Username == "secadmin").ExecuteUpdateAsync(s => s.SetProperty(u => u.MfaEnabled, true));
+            (await Client.PutAsJsonAsync("/api/v1/settings/sign-in", new { RequireMfa = true })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+        else
+            (await Client.PutAsJsonAsync($"/api/v1/users/{id}", new { RequireMfa = true })).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        UseToken((await LoginAsync("erin", "ErinPassword123!"))!);
+        (await Client.GetAsync("/api/v1/secrets")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Client.PostAsJsonAsync($"/api/v1/users/{id}/api-tokens", new { Name = "bypass" })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Client.PostAsync("/api/v1/auth/mfa/setup", null)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var secret = (await db.Users.AsNoTracking().SingleAsync(u => u.Id == id)).MfaSecretEnc!;
+        var code = new OtpNet.Totp(scope.ServiceProvider.GetRequiredService<IEncryptionService>().DecryptWithMek(secret)).ComputeTotp();
+        var enable = await Client.PostAsJsonAsync("/api/v1/auth/mfa/enable", new { Code = code });
+        enable.StatusCode.Should().Be(HttpStatusCode.OK);
+        UseToken((await enable.Content.ReadFromJsonAsync<LoginResult>())!.AccessToken);
+        (await Client.GetAsync("/api/v1/secrets")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task AuditInsertFailure_RollsBackSecretCreation()
     {
         var token = await SetupAndLoginAsync();
@@ -670,6 +775,47 @@ public class SecurityTests : IAsyncLifetime
 
         response.StatusCode.Should().Be(HttpStatusCode.Gone,
             because: "setup endpoint must be disabled after initialization");
+    }
+
+    private static async Task InScopeAsync(IServiceProvider services, Func<IServiceProvider, Task> action)
+    {
+        using var scope = services.CreateScope();
+        await action(scope.ServiceProvider);
+    }
+
+    private sealed class FakeDirectory : ILdapService
+    {
+        public const string Password = "directory-password";
+        private readonly List<DirectoryUser> _users = [];
+        public bool Down { get; set; }
+        public bool Hidden { get; set; }
+
+        public DirectoryUser Add(string name, params string[] groups)
+        {
+            var user = new DirectoryUser(Guid.NewGuid(), name, $"{name}@corp.test", groups);
+            _users.Add(user);
+            return user;
+        }
+
+        public void Remove(DirectoryUser user) => _users.Remove(user);
+
+        public void Rename(DirectoryUser user, string name)
+        {
+            _users.Remove(user);
+            _users.Add(user with { Username = name });
+        }
+
+        public Task<DirectoryUser?> AuthenticateAsync(string username, string password, CancellationToken ct = default) =>
+            Find(u => u.Username == username && password == Password);
+
+        public Task<DirectoryUser?> FindAsync(Guid directoryId, CancellationToken ct = default) =>
+            Find(u => u.Id == directoryId && !Hidden);
+
+        public Task<bool> GroupExistsAsync(string groupName, CancellationToken ct = default) =>
+            Task.FromResult(_users.Any(u => u.Groups.Contains(groupName, StringComparer.OrdinalIgnoreCase)));
+
+        private Task<DirectoryUser?> Find(Func<DirectoryUser, bool> match) =>
+            Down ? throw new DirectoryUnavailableException(new IOException()) : Task.FromResult(_users.FirstOrDefault(match));
     }
 
     /// <summary>Returns the access token, or null if the login was refused.</summary>

@@ -3,7 +3,7 @@ import { useAuthStore, decodeJwtPayload } from '@/stores/authStore'
 
 const API_BASE = '/api/v1'
 
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,

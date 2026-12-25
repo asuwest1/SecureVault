@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useAuth } from '@/hooks/useAuth'
-import { authApi } from '@/api'
+import { ApiError, authApi } from '@/api'
 import { decodeJwtPayload, useAuthStore } from '@/stores/authStore'
 import { useNavigate } from 'react-router-dom'
 
@@ -38,8 +38,10 @@ export function LoginPage() {
         setMfaRequired(true)
         setMfaToken(result.mfaToken)
       }
-    } catch {
-      setError('Invalid credentials.')
+    } catch (err) {
+      setError(err instanceof ApiError && err.status === 503
+        ? 'The company directory is unavailable. Try again shortly, or use a local account.'
+        : 'Invalid credentials.')
     }
   }
 

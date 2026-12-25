@@ -57,9 +57,15 @@ builder.Services.AddScoped<TokenService>();
 builder.Services.AddScoped<MfaService>();
 builder.Services.AddScoped<FirstRunService>();
 
-// Conditional LDAP service — only when Auth:Mode = "ldap"
-if (builder.Configuration["Auth:Mode"]?.Equals("ldap", StringComparison.OrdinalIgnoreCase) == true)
-    builder.Services.AddScoped<ILdapService, LdapService>();
+builder.Services.AddScoped<DirectoryAccountService>();
+
+// Directory (AD) sign-in — only when Auth:Mode = "ldap"
+var useDirectory = string.Equals(builder.Configuration["Auth:Mode"], "ldap", StringComparison.OrdinalIgnoreCase);
+if (useDirectory)
+{
+    builder.Services.AddSingleton<ILdapService, LdapService>();
+    builder.Services.AddHostedService<DirectorySyncJob>();
+}
 
 // Background job for retention/cleanup
 builder.Services.AddHostedService<RetentionCleanupJob>();
@@ -201,6 +207,9 @@ builder.WebHost.ConfigureKestrel(options =>
 
 var app = builder.Build();
 
+// Report missing directory settings at startup, not at the first sign-in
+if (useDirectory) app.Services.GetRequiredService<ILdapService>();
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Middleware pipeline — exact order per TechSpec §7.2:
 // Rate Limiter → CORS → Authentication → Authorization → Body Size → Controllers → Audit Logger
@@ -268,15 +277,20 @@ app.UseWhen(
 app.UseAuthentication();
 app.UseMiddleware<ApiTokenAuthMiddleware>();
 
-// After an administrator's reset, a session can do nothing but change the password.
-// API tokens do not carry this claim, so automation keeps working.
+// After an administrator's reset, or where MFA is mandatory but not set up yet, a session
+// can only change the password or enroll. API tokens do not carry these claims, so
+// automation keeps working.
 app.Use(async (ctx, next) =>
 {
-    if (ctx.User.HasClaim("must_change_password", "true") &&
+    var mustChangePassword = ctx.User.HasClaim("must_change_password", "true");
+    if ((mustChangePassword || ctx.User.HasClaim("must_enroll_mfa", "true")) &&
         !ctx.Request.Path.StartsWithSegments("/api/v1/auth"))
     {
         ctx.Response.StatusCode = 403;
-        await ctx.Response.WriteAsJsonAsync(new { error = "Password change required." });
+        await ctx.Response.WriteAsJsonAsync(new
+        {
+            error = mustChangePassword ? "Password change required." : "MFA setup required."
+        });
         return;
     }
     await next();

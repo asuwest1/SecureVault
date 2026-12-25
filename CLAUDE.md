@@ -152,7 +152,7 @@ dotnet ef migrations add <Name> --output-dir Data/Migrations \
 - **Two-Tier Encryption:** Master Encryption Key (MEK) stored as a host file at `C:\ProgramData\SecureVault\secrets\securevault-mek.bin`, NTFS-ACLed to `NT SERVICE\SecureVault` read-only and `BUILTIN\Administrators` full. Never stored in DB. Each secret has its own Data Encryption Key (DEK) encrypted by the MEK.
 - **Append-Only Audit Log:** `INSTEAD OF UPDATE/DELETE` triggers on `dbo.audit_log` block modification by the application principal; `db-setup.sql` additionally `DENY`s those permissions to the app login for defense in depth.
 - **JWT + httpOnly Cookies:** Stateless API auth; tokens stored in httpOnly secure cookies.
-- **LDAP/AD in v1.0:** Configurable via `AUTH_MODE` environment variable.
+- **LDAP/AD in v1.0:** Enabled with `Auth__Mode=ldap`. `LdapServiceTests` runs against a real Samba AD domain in Docker.
 - **HTTPS response compression disabled:** Mitigation for CRIME/BREACH attacks (`urlCompression`/`httpCompression` cleared in `scripts/iis-web.config`).
 - **Tags column:** SQL Server has no native array type, so `Secret.Tags` is serialized via an EF Core `ValueConverter` to a U+001F-delimited `nvarchar(2048)`. Tag values may not contain U+001F.
 - **Full-text search:** SQL Server's full-text catalog is optional and not always installed; the application performs LIKE-based search on `name`/`username`/`notes` instead.

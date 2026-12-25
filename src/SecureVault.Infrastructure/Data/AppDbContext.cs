@@ -21,6 +21,7 @@ public class AppDbContext : DbContext
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<MfaRecoveryCode> MfaRecoveryCodes => Set<MfaRecoveryCode>();
+    public DbSet<DirectoryGroupMapping> DirectoryGroupMappings => Set<DirectoryGroupMapping>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -31,6 +32,7 @@ public class AppDbContext : DbContext
             b.HasKey(s => s.Id);
             b.Property(s => s.Id).HasColumnName("id").ValueGeneratedNever();
             b.Property(s => s.IsInitialized).HasColumnName("is_initialized");
+            b.Property(s => s.RequireMfa).HasColumnName("require_mfa").HasDefaultValue(false);
         });
 
         modelBuilder.ApplyConfiguration(new UserConfiguration());
@@ -45,5 +47,6 @@ public class AppDbContext : DbContext
         modelBuilder.ApplyConfiguration(new AuditLogConfiguration());
         modelBuilder.ApplyConfiguration(new RefreshTokenConfiguration());
         modelBuilder.ApplyConfiguration(new MfaRecoveryCodeConfiguration());
+        modelBuilder.ApplyConfiguration(new DirectoryGroupMappingConfiguration());
     }
 }

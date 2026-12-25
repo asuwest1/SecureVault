@@ -302,3 +302,44 @@ starting the new version. It adds two columns to `users` and the `mfa_recovery_c
 
 Users who already have MFA keep it, but have no recovery codes. Ask them to create some under
 **Account security**. Keep at least two Super Admins: an administrator cannot reset their own MFA.
+
+## Active Directory sign-in (optional)
+
+Back up, then apply the `DirectorySignIn` migration with `dotnet ef database update` before
+starting the new version. This is needed whether or not you use AD.
+
+To turn on AD sign-in:
+
+1. **Create a service account** in AD: an ordinary domain user with no extra rights. It must be
+   able to read users' `userAccountControl` and group membership, which domain users can by default.
+2. **Save its password** on the SecureVault server, readable only by the service:
+
+   ```powershell
+   $file = 'C:\ProgramData\SecureVault\secrets\ldap-password.txt'
+   $password = Read-Host 'Service account password' -AsSecureString
+   [IO.File]::WriteAllText($file, [Net.NetworkCredential]::new('', $password).Password)
+   icacls $file /inheritance:r /grant 'NT SERVICE\SecureVault:R' 'BUILTIN\Administrators:F'
+   ```
+
+3. **Configure it** in `securevault.env`, then re-run `install-windows-service.ps1` and restart the service:
+
+   ```
+   Auth__Mode=ldap
+   Auth__Ldap__Host=dc1.example.com
+   Auth__Ldap__BaseDn=DC=example,DC=com
+   Auth__Ldap__BindDn=securevault-svc@example.com
+   Auth__Ldap__BindPasswordFile=C:\ProgramData\SecureVault\secrets\ldap-password.txt
+   ```
+
+   The connection is always LDAPS on port 636. `Host` must be a name in the domain controller's
+   certificate. If this server is not joined to the domain, export the issuing CA's certificate
+   and set `Auth__Ldap__CaCertificateFile`. The service won't start if a setting is missing.
+
+4. **Link groups to roles.** Sign in with a local Super Admin and open **Admin → Sign-in settings**.
+   Nobody can sign in with AD until a group is linked.
+
+**Check before relying on it:** a member of a linked group can sign in; a non-member can't; a member
+through a nested group can; and disabling a test account in AD ends its session within 15 minutes.
+If sign-in says the directory is unavailable, the service log has the reason.
+
+Keep at least one local Super Admin for when AD is unavailable.

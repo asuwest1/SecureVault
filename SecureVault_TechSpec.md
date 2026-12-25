@@ -470,12 +470,14 @@ var config = new Argon2Config
 
 ### 6.3 LDAP / AD Integration *(Included in v1.0 — see PRD §13, Decision #2)*
 
-When `Auth:Mode = "LDAP"` in configuration:
-- Bind to LDAP server using service account credentials over LDAPS (port 636).
-- Authenticate user via LDAP bind with provided credentials.
-- Group membership (configurable `Auth:LdapGroupBase`) maps to SecureVault roles via a configurable mapping table in the database.
-- Local password hashing is skipped; the `password_hash` column stores a sentinel value.
-- MFA still applies if enabled.
+When `Auth:Mode = "ldap"` in configuration:
+- A read-only service account searches the directory over LDAPS. Certificates and host names are always checked; there is no unencrypted option.
+- The user's password is checked with a separate bind as that user.
+- Groups, including nested ones, map to roles through `directory_group_mappings`. Someone in no mapped group cannot sign in.
+- Accounts are created at first sign-in and linked by `objectGUID`, so a reused username does not inherit the old account.
+- Local accounts keep working, and are never matched to a directory account of the same name.
+- `DirectorySyncJob` re-checks accounts every `Auth:Ldap:SyncMinutes` (default 15). It updates roles, and ends sessions and API tokens of people who were disabled or left every mapped group. If the directory is down, or finds none of several known users, nothing changes.
+- `password_hash` stays empty. MFA applies as for local accounts.
 
 ### 6.4 Session Security
 
@@ -600,6 +602,9 @@ Format:   application/json
 | `DELETE` | `/users/{id}` | Super Admin | Deactivate user |
 | `POST` | `/users/{id}/reset-password` | Super Admin | Set a temporary password; user must change it |
 | `POST` | `/users/{id}/unlock` | Super Admin | Clear a lockout |
+| `GET`, `PUT` | `/settings/sign-in` | Super Admin | Mandatory MFA and directory groups |
+| `POST` | `/settings/sign-in/directory-groups` | Super Admin | Map a directory group to a role |
+| `DELETE` | `/settings/sign-in/directory-groups/{id}` | Super Admin | Remove a mapping |
 | `POST` | `/users/{id}/reset-mfa` | Super Admin | Remove MFA, end sessions, revoke API tokens |
 | `GET` | `/users/{id}/api-tokens` | Self | List API tokens |
 | `POST` | `/users/{id}/api-tokens` | Self | Create API token |
@@ -830,11 +835,16 @@ When syslog forwarding is enabled (`Syslog:Enabled = true`):
     "RefreshTokenLifetimeHours": 8,
     "LockoutThreshold": 5,
     "LockoutDurationMinutes": 30,
-    "LdapServer": "",
-    "LdapPort": 636,
-    "LdapBaseDn": "",
-    "LdapServiceAccountDn": "",
-    "LdapServiceAccountPasswordEnv": "SECUREVAULT_LDAP_PASSWORD"
+    "Ldap": {
+      "Host": "",
+      "Port": 636,
+      "BaseDn": "",
+      "BindDn": "",
+      "BindPasswordFile": "",
+      "CaCertificateFile": "",
+      "UserSearchFilter": "(sAMAccountName={0})",
+      "SyncMinutes": 15
+    }
   },
   "Session": {
     "IdleTimeoutMinutes": 15,
@@ -874,7 +884,6 @@ When syslog forwarding is enabled (`Syslog:Enabled = true`):
 |---|---|
 | `SECUREVAULT_KEY_FILE` | Path to MEK key file |
 | `SECUREVAULT_DB_PASSWORD` | Database password |
-| `SECUREVAULT_LDAP_PASSWORD` | LDAP service account password |
 | `SECUREVAULT_JWT_KEY_FILE` | Path to JWT signing key |
 | `ASPNETCORE_ENVIRONMENT` | `Production` / `Development` |
 

@@ -11,6 +11,7 @@ interface AuthState {
   username: string | null
   isSuperAdmin: boolean
   mustChangePassword: boolean
+  mustEnrollMfa: boolean
   roleIds: string[]
   expiresAt: Date | null
 
@@ -24,6 +25,7 @@ interface JwtPayload {
   name: string
   is_super_admin: string
   must_change_password?: string
+  must_enroll_mfa?: string
   role_ids: string | string[]
   exp: number
   security_version?: string
@@ -35,6 +37,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   username: null,
   isSuperAdmin: false,
   mustChangePassword: false,
+  mustEnrollMfa: false,
   roleIds: [],
   expiresAt: null,
 
@@ -49,6 +52,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       username: payload.name,
       isSuperAdmin: payload.is_super_admin === 'true',
       mustChangePassword: payload.must_change_password === 'true',
+      mustEnrollMfa: payload.must_enroll_mfa === 'true',
       roleIds: Array.isArray(payload.role_ids)
         ? payload.role_ids
         : payload.role_ids
@@ -66,6 +70,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       username: null,
       isSuperAdmin: false,
       mustChangePassword: false,
+      mustEnrollMfa: false,
       roleIds: [],
       expiresAt: null,
     })

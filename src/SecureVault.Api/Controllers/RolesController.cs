@@ -115,7 +115,10 @@ public class RolesController : ControllerBase
             .ToListAsync(ct);
         var folderCount = await _db.FolderAcls.CountAsync(a => a.RoleId == id, ct);
 
-        return Ok(new RoleImpactResponse(users, secrets, folderCount, !secrets.Any(s => s.OnlyRole)));
+        var directoryGroups = await _db.DirectoryGroupMappings.Where(m => m.RoleId == id)
+            .OrderBy(m => m.GroupName).Select(m => m.GroupName).ToListAsync(ct);
+
+        return Ok(new RoleImpactResponse(users, secrets, folderCount, directoryGroups, !secrets.Any(s => s.OnlyRole)));
     }
 
     /// <summary>
