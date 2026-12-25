@@ -66,6 +66,9 @@ public class SecurityTests : IAsyncLifetime
 
                 builder.ConfigureServices(services =>
                 {
+                    // Tests run this conversion themselves; its retry timer would race them
+                    services.Remove(services.Single(d => d.ImplementationType == typeof(NotesEncryptionJob)));
+
                     services.RemoveAll<DbContextOptions<AppDbContext>>();
                     services.RemoveAll<DbContextOptions>();
                     services.RemoveAll<AppDbContext>();
