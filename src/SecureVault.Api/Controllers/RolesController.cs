@@ -59,6 +59,9 @@ public class RolesController : ControllerBase
     {
         var callerId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
+        if (await _db.Roles.AnyAsync(r => r.Name == request.Name, ct))
+            return Conflict(new { error = "A role with this name already exists." });
+
         var role = new Role
         {
             Id = Guid.NewGuid(),
@@ -82,6 +85,8 @@ public class RolesController : ControllerBase
     {
         var role = await _db.Roles.FindAsync([id], ct);
         if (role == null) return NotFound();
+        if (request.Name != null && await _db.Roles.AnyAsync(r => r.Id != id && r.Name == request.Name, ct))
+            return Conflict(new { error = "A role with this name already exists." });
 
         if (request.Name != null) role.Name = request.Name;
         if (request.Description != null) role.Description = request.Description;

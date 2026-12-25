@@ -188,7 +188,7 @@ public class FoldersController : ControllerBase
             .IgnoreQueryFilters()
             .AnyAsync(s => folderIds.Contains(s.FolderId), ct);
         if (containsSecrets)
-            return Conflict(new { error = "Folder or one of its descendants contains secrets." });
+            return Conflict(new { error = "This folder still contains secrets, possibly in the trash. Move or restore them first." });
 
         _db.Folders.Remove(folder);
 
@@ -196,6 +196,20 @@ public class FoldersController : ControllerBase
             "Folder", id, HttpContext.Connection.RemoteIpAddress?.ToString());
 
         return NoContent();
+    }
+
+    /// <summary>Permissions set on this folder itself, not those inherited from parents.</summary>
+    [HttpGet("{id:guid}/acl")]
+    [Authorize(Policy = "SuperAdmin")]
+    public async Task<IActionResult> GetAcl(Guid id, CancellationToken ct)
+    {
+        if (!await _db.Folders.AnyAsync(f => f.Id == id, ct)) return NotFound();
+
+        return Ok(await _db.FolderAcls.AsNoTracking()
+            .Where(a => a.FolderId == id && a.Permissions != SecretPermission.None)
+            .OrderBy(a => a.Role.Name)
+            .Select(a => new FolderAclResponse(a.RoleId, a.Role.Name, a.Permissions))
+            .ToListAsync(ct));
     }
 
     [HttpPut("{id:guid}/acl")]

@@ -27,7 +27,8 @@ public record SecretDetailResponse(
     string[] Tags,
     Guid CreatedByUserId,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt
+    DateTimeOffset UpdatedAt,
+    SecretPermission? Permissions = null  // What the caller may do; only set when reading one secret
 );
 
 public record SecretValueResponse(string Value);  // Only returned by GET /secrets/{id}/value

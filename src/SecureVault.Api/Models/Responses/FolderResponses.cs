@@ -12,8 +12,8 @@ public record FolderResponse(
 );
 
 public record FolderAclResponse(
-    Guid FolderId,
     Guid RoleId,
+    string RoleName,
     SecretPermission Permissions
 );
 

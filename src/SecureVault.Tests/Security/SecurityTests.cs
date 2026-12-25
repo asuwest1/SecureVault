@@ -663,6 +663,34 @@ public class SecurityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AdminScreens_CanReadPermissions_AndGetClearConflicts()
+    {
+        var admin = await SetupAndLoginAsync();
+        using var scope = _factory!.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var folder = await db.Folders.SingleAsync();
+        var (role, member) = await AddUserWithRoleAsync(db, scope, "member");
+        UseToken(admin);
+        var acl = $"/api/v1/folders/{folder.Id}/acl";
+        async Task<string> AclAsync() => await Client.GetStringAsync(acl);
+        (await AclAsync()).Should().Be("[]");
+        (await Client.PutAsJsonAsync(acl, new { RoleId = role, Permissions = 5 })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await AclAsync()).Should().Contain("\"roleName\":\"member\"").And.Contain("\"permissions\":\"View, Change\"");
+        var secret = await CreateSecretAsync(folder.Id, "s");
+        (await Client.GetStringAsync($"/api/v1/secrets/{secret}")).Should().Contain("\"permissions\":\"Full\"");
+        (await Client.PostAsJsonAsync("/api/v1/roles", new { Name = "Member" })).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await Client.DeleteAsync($"/api/v1/folders/{folder.Id}")).StatusCode.Should().Be(HttpStatusCode.Conflict);
+
+        UseToken(member);
+        (await Client.GetStringAsync($"/api/v1/secrets/{secret}")).Should().Contain("\"permissions\":\"View, Change\"");
+        (await Client.GetAsync(acl)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        UseToken(admin);
+        (await Client.PutAsJsonAsync(acl, new { RoleId = role, Permissions = 0 })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await AclAsync()).Should().Be("[]");
+    }
+
+    [Fact]
     public async Task AuditInsertFailure_RollsBackSecretCreation()
     {
         var token = await SetupAndLoginAsync();

@@ -5,12 +5,12 @@ namespace SecureVault.Api.Models.Requests;
 
 public record CreateRoleRequest(
     [Required, StringLength(100)] string Name,
-    string? Description = null
+    [StringLength(500)] string? Description = null
 );
 
 public record UpdateRoleRequest(
-    string? Name = null,
-    string? Description = null
+    [StringLength(100, MinimumLength = 1)] string? Name = null,
+    [StringLength(500)] string? Description = null
 );
 
 public record SetSecretAclRequest(
