@@ -4,10 +4,12 @@ import { useQuery } from '@tanstack/react-query'
 import { Search, Plus, LogOut, Shield, Users, FileText, KeyRound } from 'lucide-react'
 import { secretsApi, foldersApi } from '@/api'
 import { useAuth } from '@/hooks/useAuth'
+import { useDebounced } from '@/hooks/useDebounced'
 
 export function VaultPage() {
   const { username, isSuperAdmin, logout } = useAuth()
   const [search, setSearch] = useState('')
+  const settledSearch = useDebounced(search)
   const [selectedFolder, setSelectedFolder] = useState<string | undefined>()
 
   const { data: folders } = useQuery({
@@ -16,9 +18,9 @@ export function VaultPage() {
   })
 
   const { data: secrets, isLoading } = useQuery({
-    queryKey: ['secrets', search, selectedFolder],
+    queryKey: ['secrets', settledSearch, selectedFolder],
     queryFn: () => secretsApi.list({
-      query: search || undefined,
+      query: settledSearch || undefined,
       folderId: selectedFolder,
     }),
     staleTime: 10_000,

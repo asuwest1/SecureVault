@@ -228,7 +228,8 @@ CREATE TABLE secrets (
     secret_type     VARCHAR(32) NOT NULL,            -- password|ssh_key|api_key|certificate|note|connection_string|custom
     username        VARCHAR(256),
     url             VARCHAR(2048),
-    notes_enc       BYTEA,                           -- encrypted with DEK
+    notes_enc       BYTEA,                           -- encrypted with its own DEK
+    notes_dek_enc   BYTEA,                           -- that DEK, encrypted with MEK
     tags            VARCHAR(64)[],
     value_enc       BYTEA NOT NULL,                  -- AES-256-GCM ciphertext
     dek_enc         BYTEA NOT NULL,                  -- DEK wrapped with MEK
@@ -339,7 +340,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO securevault_backup;
 
 ### 4.3 Full-Text Search
 
-PostgreSQL `tsvector` column on `secrets` covering `name`, `username`, `url`, and `tags`. Notes are **excluded** from search index (they may contain sensitive context). Search queries are scoped by the effective permission set of the requesting user using a CTE-based permission check before the text match.
+PostgreSQL `tsvector` column on `secrets` covering `name`, `username`, `url`, and `tags`. Notes are **excluded** from the search index because they are encrypted; the application decrypts and searches them in memory, only for secrets the caller can see. Search queries are scoped by the effective permission set of the requesting user using a CTE-based permission check before the text match.
 
 ---
 

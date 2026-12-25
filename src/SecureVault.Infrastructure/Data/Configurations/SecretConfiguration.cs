@@ -16,7 +16,9 @@ public class SecretConfiguration : IEntityTypeConfiguration<Secret>
         builder.Property(s => s.Name).HasColumnName("name").HasMaxLength(255).IsRequired();
         builder.Property(s => s.Username).HasColumnName("username").HasMaxLength(255);
         builder.Property(s => s.Url).HasColumnName("url").HasMaxLength(2048);
-        builder.Property(s => s.Notes).HasColumnName("notes").HasMaxLength(4096);
+        builder.Property(s => s.LegacyNotes).HasColumnName("notes").HasMaxLength(4096);
+        builder.Property(s => s.NotesEnc).HasColumnName("notes_enc").HasColumnType("varbinary(max)");
+        builder.Property(s => s.NotesDekEnc).HasColumnName("notes_dek_enc").HasColumnType("varbinary(max)");
         builder.Property(s => s.Type).HasColumnName("type").HasConversion<int>();
 
         // Encrypted binary fields

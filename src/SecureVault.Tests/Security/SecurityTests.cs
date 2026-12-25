@@ -5,6 +5,7 @@ using System.Text;
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -65,6 +66,9 @@ public class SecurityTests : IAsyncLifetime
 
                 builder.ConfigureServices(services =>
                 {
+                    // Tests run this conversion themselves; its retry timer would race them
+                    services.Remove(services.Single(d => d.ImplementationType == typeof(NotesEncryptionJob)));
+
                     services.RemoveAll<DbContextOptions<AppDbContext>>();
                     services.RemoveAll<DbContextOptions>();
                     services.RemoveAll<AppDbContext>();
@@ -577,6 +581,88 @@ public class SecurityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Notes_AreEncrypted_Searchable_AndSurviveValueChanges()
+    {
+        const string text = "Rack 14, breakglass för Åsa";
+        var admin = await SetupAndLoginAsync();
+        using var scope = _factory!.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var folder = await db.Folders.SingleAsync();
+        UseToken(admin);
+        var created = await Client.PostAsJsonAsync("/api/v1/secrets", new { Name = "one", Value = "v1", Notes = text, Type = 1, FolderId = folder.Id });
+        created.StatusCode.Should().Be(HttpStatusCode.Created);
+        var id = (await created.Content.ReadFromJsonAsync<SecretResult>())!.Id;
+        var url = $"/api/v1/secrets/{id}";
+        var other = await CreateSecretAsync(folder.Id, "two");
+
+        var row = await db.Secrets.AsNoTracking().SingleAsync(s => s.Id == id);
+        row.LegacyNotes.Should().BeNull();
+        Encoding.UTF8.GetString(row.NotesEnc!).Should().NotContain("breakglass");
+        (await NotesAsync(url)).Should().Be(text);
+        (await SearchAsync("BREAKGLASS")).Should().Equal(id);
+        (await SearchAsync("two")).Should().Equal(other);
+        (await SearchAsync("nothing")).Should().BeEmpty();
+
+        // The SecretServer bug: a new value, or an old one restored, left the notes unreadable.
+        (await Client.PutAsJsonAsync(url, new { Value = "v2" })).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await NotesAsync(url)).Should().Be(text);
+        (await Client.PostAsync($"{url}/versions/1/restore", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await NotesAsync(url)).Should().Be(text);
+        (await SearchAsync("rack 14")).Should().Equal(id);
+
+        // Search covers only what the caller can see, and one damaged note does not break it.
+        var (_, outsider) = await AddUserWithRoleAsync(db, scope, "outsider");
+        UseToken(outsider);
+        (await SearchAsync("breakglass")).Should().BeEmpty();
+        UseToken(admin);
+        (await Client.PutAsJsonAsync($"/api/v1/secrets/{other}", new { Notes = "damaged" })).StatusCode.Should().Be(HttpStatusCode.OK);
+        await db.Secrets.Where(s => s.Id == other).ExecuteUpdateAsync(s => s.SetProperty(x => x.NotesEnc, new byte[40]));
+        (await SearchAsync("breakglass")).Should().Equal(id);
+
+        (await Client.PutAsJsonAsync(url, new { Notes = "" })).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await NotesAsync(url)).Should().BeNull();
+        (await SearchAsync("breakglass")).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PlaintextNotes_FromOlderVersions_AreConvertedOnce()
+    {
+        var admin = await SetupAndLoginAsync();
+        using var scope = _factory!.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var folder = await db.Folders.SingleAsync();
+        UseToken(admin);
+        var ids = new List<Guid>();
+        for (var i = 0; i < 205; i++)  // More than one batch
+            ids.Add(await CreateSecretAsync(folder.Id, $"s{i}"));
+        (await Client.DeleteAsync($"/api/v1/secrets/{ids[0]}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        await db.Database.ExecuteSqlRawAsync("UPDATE secrets SET notes = CONCAT('old note for ', name)");
+        await db.Database.ExecuteSqlRawAsync("UPDATE secrets SET notes = '' WHERE name = 's2'");
+        (await NotesAsync($"/api/v1/secrets/{ids[1]}")).Should().Be("old note for s1", "it is readable before conversion");
+        (await SearchAsync("note for s1")).Should().Contain(ids[1]);
+
+        var scopes = _factory.Services.GetRequiredService<IServiceScopeFactory>();
+        (await NotesEncryptionJob.EncryptAllAsync(scopes, default)).Should().Be(205);
+        (await NotesEncryptionJob.EncryptAllAsync(scopes, default)).Should().Be(0);
+
+        (await db.Secrets.IgnoreQueryFilters().CountAsync(s => s.LegacyNotes != null)).Should().Be(0);
+        (await NotesAsync($"/api/v1/secrets/{ids[1]}")).Should().Be("old note for s1");
+        (await NotesAsync($"/api/v1/secrets/{ids[2]}")).Should().BeNull();
+        (await Client.PostAsync($"/api/v1/secrets/{ids[0]}/restore", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await NotesAsync($"/api/v1/secrets/{ids[0]}")).Should().Be("old note for s0", "secrets in the trash are converted too");
+        (await db.AuditLogs.CountAsync(a => a.Action == Core.Enums.AuditAction.SystemNotesEncrypted)).Should().Be(1);
+
+        // Notes written by an older version after a rollback replace the encrypted ones.
+        await db.Database.ExecuteSqlRawAsync("UPDATE secrets SET notes = 'newer' WHERE name = 's1'");
+        (await NotesEncryptionJob.EncryptAllAsync(scopes, default)).Should().Be(1);
+        (await NotesAsync($"/api/v1/secrets/{ids[1]}")).Should().Be("newer");
+
+        // Undoing the migration would lose the notes, so it is refused.
+        var act = () => db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>().MigrateAsync("20261225180000_DirectorySignIn");
+        await act.Should().ThrowAsync<Microsoft.Data.SqlClient.SqlException>().WithMessage("*Encrypted notes*");
+    }
+
+    [Fact]
     public async Task AuditInsertFailure_RollsBackSecretCreation()
     {
         var token = await SetupAndLoginAsync();
@@ -857,6 +943,15 @@ public class SecurityTests : IAsyncLifetime
     private async Task<List<Guid>> ListDeletedAsync()
     {
         var list = await Client.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/v1/secrets/deleted");
+        return list.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetGuid()).ToList();
+    }
+
+    private async Task<string?> NotesAsync(string url) =>
+        (await Client.GetFromJsonAsync<System.Text.Json.JsonElement>(url)).TryGetProperty("notes", out var notes) ? notes.GetString() : null;
+
+    private async Task<List<Guid>> SearchAsync(string text)
+    {
+        var list = await Client.GetFromJsonAsync<System.Text.Json.JsonElement>($"/api/v1/secrets?query={Uri.EscapeDataString(text)}");
         return list.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetGuid()).ToList();
     }
 

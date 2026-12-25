@@ -11,6 +11,7 @@ using SecureVault.Core.Entities;
 using SecureVault.Core.Enums;
 using SecureVault.Core.Interfaces;
 using SecureVault.Infrastructure.Data;
+using SecureVault.Infrastructure.Services;
 
 namespace SecureVault.Api.Controllers;
 
@@ -26,17 +27,23 @@ public class SecretsController : ControllerBase
     private readonly IEncryptionService _encryption;
     private readonly IPermissionService _permissions;
     private readonly IAuditService _audit;
+    private readonly SecretNotes _notes;
+    private readonly ILogger<SecretsController> _logger;
 
     public SecretsController(
         AppDbContext db,
         IEncryptionService encryption,
         IPermissionService permissions,
-        IAuditService audit)
+        IAuditService audit,
+        SecretNotes notes,
+        ILogger<SecretsController> logger)
     {
         _db = db;
         _encryption = encryption;
         _permissions = permissions;
         _audit = audit;
+        _notes = notes;
+        _logger = logger;
     }
 
     [HttpGet]
@@ -57,11 +64,6 @@ public class SecretsController : ControllerBase
             query = query.Where(s => accessibleIds.Contains(s.Id));
         }
 
-        if (!string.IsNullOrWhiteSpace(request.Query))
-            query = query.Where(s => s.Name.Contains(request.Query) ||
-                (s.Username != null && s.Username.Contains(request.Query)) ||
-                (s.Notes != null && s.Notes.Contains(request.Query)));
-
         if (request.Type.HasValue)
             query = query.Where(s => s.Type == request.Type.Value);
 
@@ -81,6 +83,15 @@ public class SecretsController : ControllerBase
                     s.TagsSerialized.EndsWith(suffix) ||
                     s.TagsSerialized.Contains(middle));
             }
+        }
+
+        // Last, so that notes are only decrypted on secrets the other filters let through
+        if (!string.IsNullOrWhiteSpace(request.Query))
+        {
+            var idsByNotes = await FindByNotesAsync(query, request.Query, ct);
+            query = query.Where(s => s.Name.Contains(request.Query) ||
+                (s.Username != null && s.Username.Contains(request.Query)) ||
+                idsByNotes.Contains(s.Id));
         }
 
         var page = Math.Max(request.Page, 1);
@@ -116,7 +127,7 @@ public class SecretsController : ControllerBase
         // Never expose encrypted fields in metadata response
         return Ok(new SecretDetailResponse(
             secret.Id, secret.Name, secret.Type, secret.FolderId,
-            secret.Username, secret.Url, secret.Notes, secret.Tags,
+            secret.Username, secret.Url, _notes.Get(secret), secret.Tags,
             secret.CreatedByUserId, secret.CreatedAt, secret.UpdatedAt));
     }
 
@@ -173,7 +184,6 @@ public class SecretsController : ControllerBase
                 Name = request.Name,
                 Username = request.Username,
                 Url = request.Url,
-                Notes = request.Notes,
                 Type = request.Type,
                 Tags = request.Tags ?? Array.Empty<string>(),
                 ValueEnc = valueEncWithTag,
@@ -185,6 +195,7 @@ public class SecretsController : ControllerBase
                 UpdatedAt = DateTimeOffset.UtcNow
             };
 
+            _notes.Set(secret, request.Notes);
             _db.Secrets.Add(secret);
 
             await _audit.LogAsync(
@@ -198,7 +209,7 @@ public class SecretsController : ControllerBase
 
             return CreatedAtAction(nameof(Get), new { id = secret.Id },
                 new SecretDetailResponse(secret.Id, secret.Name, secret.Type, secret.FolderId,
-                    secret.Username, secret.Url, secret.Notes, secret.Tags,
+                    secret.Username, secret.Url, _notes.Get(secret), secret.Tags,
                     secret.CreatedByUserId, secret.CreatedAt, secret.UpdatedAt));
         }
         finally
@@ -247,7 +258,7 @@ public class SecretsController : ControllerBase
         if (request.Name != null) secret.Name = request.Name;
         if (request.Username != null) secret.Username = request.Username;
         if (request.Url != null) secret.Url = request.Url;
-        if (request.Notes != null) secret.Notes = request.Notes;
+        if (request.Notes != null) _notes.Set(secret, request.Notes);
         if (request.Type.HasValue) secret.Type = request.Type.Value;
         if (request.Tags != null) secret.Tags = request.Tags;
         if (request.FolderId.HasValue) secret.FolderId = request.FolderId.Value;
@@ -283,7 +294,7 @@ public class SecretsController : ControllerBase
             ipAddress: ip);
 
         return Ok(new SecretDetailResponse(secret.Id, secret.Name, secret.Type, secret.FolderId,
-            secret.Username, secret.Url, secret.Notes, secret.Tags,
+            secret.Username, secret.Url, _notes.Get(secret), secret.Tags,
             secret.CreatedByUserId, secret.CreatedAt, secret.UpdatedAt));
     }
 
@@ -455,6 +466,34 @@ public class SecretsController : ControllerBase
             if (plaintext != null) CryptographicOperations.ZeroMemory(plaintext);
             CryptographicOperations.ZeroMemory(dek);
         }
+    }
+
+    /// <summary>
+    /// Notes are encrypted, so SQL Server cannot search them. Decrypts them in memory instead,
+    /// one at a time, for the secrets the caller can already see.
+    /// </summary>
+    private async Task<List<Guid>> FindByNotesAsync(IQueryable<Secret> secrets, string text, CancellationToken ct)
+    {
+        var matches = new List<Guid>();
+        var rows = secrets
+            .Where(s => s.NotesEnc != null || s.LegacyNotes != null)
+            .Select(s => new { s.Id, s.LegacyNotes, s.NotesEnc, s.NotesDekEnc })
+            .AsAsyncEnumerable();
+        await foreach (var row in rows.WithCancellation(ct))
+        {
+            try
+            {
+                if (_notes.Decrypt(row.LegacyNotes, row.NotesEnc, row.NotesDekEnc)
+                        ?.Contains(text, StringComparison.OrdinalIgnoreCase) == true)
+                    matches.Add(row.Id);
+            }
+            catch (CryptographicException ex)
+            {
+                // One damaged note must not break search for everything else
+                _logger.LogError(ex, "Could not decrypt the notes of secret {SecretId}", row.Id);
+            }
+        }
+        return matches;
     }
 
     /// <summary>Stores the current value as a version, dropping the oldest at the cap.</summary>
