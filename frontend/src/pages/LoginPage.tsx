@@ -13,7 +13,7 @@ const loginSchema = z.object({
 })
 
 const mfaSchema = z.object({
-  code: z.string().length(6, 'Code must be 6 digits').regex(/^\d+$/, 'Digits only'),
+  code: z.string().trim().regex(/^(\d{6}|([0-9a-f]{4}[- ]?){3}[0-9a-f]{4})$/i, 'Enter a 6-digit code or a recovery code'),
 })
 
 type LoginForm = z.infer<typeof loginSchema>
@@ -128,16 +128,15 @@ export function LoginPage() {
           <form onSubmit={mfaForm.handleSubmit(onMfaVerify)} className="space-y-4">
             <div>
               <label htmlFor="code" className="block text-sm font-medium mb-1">
-                6-digit code
+                Code from your app, or a recovery code
               </label>
               <input
                 id="code"
                 type="text"
-                inputMode="numeric"
                 autoComplete="one-time-code"
-                maxLength={6}
+                maxLength={24}
                 className="w-full px-3 py-2 border border-input rounded-md text-sm
-                           text-center font-mono tracking-widest
+                           text-center font-mono
                            focus:outline-none focus:ring-2 focus:ring-ring"
                 {...mfaForm.register('code')}
               />

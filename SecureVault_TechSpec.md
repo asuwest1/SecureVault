@@ -582,7 +582,10 @@ Format:   application/json
 | Method | Path | Description |
 |---|---|---|
 | `POST` | `/auth/login` | Username + password login |
-| `POST` | `/auth/mfa` | Submit TOTP code after MFA challenge |
+| `POST` | `/auth/mfa/verify` | Submit a TOTP or recovery code after MFA challenge |
+| `POST` | `/auth/change-password` | Change own password; ends other sessions |
+| `GET` | `/auth/mfa/recovery-codes` | Count unused recovery codes |
+| `POST` | `/auth/mfa/recovery-codes` | Replace recovery codes (needs a current TOTP code) |
 | `POST` | `/auth/refresh` | Exchange refresh token for new access token |
 | `POST` | `/auth/logout` | Revoke refresh token |
 
@@ -595,7 +598,9 @@ Format:   application/json
 | `GET` | `/users/{id}` | Super Admin or self | Get user detail |
 | `PUT` | `/users/{id}` | Super Admin | Update user |
 | `DELETE` | `/users/{id}` | Super Admin | Deactivate user |
-| `POST` | `/users/{id}/reset-password` | Super Admin | Force password reset |
+| `POST` | `/users/{id}/reset-password` | Super Admin | Set a temporary password; user must change it |
+| `POST` | `/users/{id}/unlock` | Super Admin | Clear a lockout |
+| `POST` | `/users/{id}/reset-mfa` | Super Admin | Remove MFA, end sessions, revoke API tokens |
 | `GET` | `/users/{id}/api-tokens` | Self | List API tokens |
 | `POST` | `/users/{id}/api-tokens` | Self | Create API token |
 | `DELETE` | `/users/{id}/api-tokens/{tokenId}` | Self or Super Admin | Revoke API token |
