@@ -54,8 +54,11 @@ public class MigrationSchemaTests : IAsyncLifetime
         // SQL Server reports Restrict as NO_ACTION.
         var expectedForeignKeys = tables.SelectMany(t => t.ForeignKeyConstraints.Select(f =>
             $"{f.Name} {(f.OnDeleteAction == ReferentialAction.Cascade ? "CASCADE" : "NO_ACTION")}".ToLowerInvariant()));
-        var actualForeignKeys = await QueryAsync(db,
-            "SELECT LOWER(CONCAT(name, ' ', delete_referential_action_desc)) AS Value FROM sys.foreign_keys");
+        var actualForeignKeys = await QueryAsync(db, """
+            SELECT LOWER(CONCAT(name, CASE delete_referential_action
+                WHEN 0 THEN ' no_action' WHEN 1 THEN ' cascade' ELSE ' other' END)) AS Value
+            FROM sys.foreign_keys
+            """);
         actualForeignKeys.Should().BeEquivalentTo(expectedForeignKeys);
 
         var expectedIndexes = tables.SelectMany(t => t.Indexes.Select(i =>

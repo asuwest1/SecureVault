@@ -6,8 +6,8 @@ import { Shield, CheckCircle } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 
 const initSchema = z.object({
-  adminUsername: z.string().min(3).max(100),
-  adminEmail: z.string().email(),
+  adminUsername: z.string().min(3, 'At least 3 characters').max(100, 'At most 100 characters'),
+  adminEmail: z.string().email('Enter a valid email address'),
   adminPassword: z.string()
     .min(12, 'At least 12 characters')
     .regex(/[A-Z]/, 'Must contain uppercase')
