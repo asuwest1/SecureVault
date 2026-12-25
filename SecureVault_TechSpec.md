@@ -368,7 +368,7 @@ Secret Value
 |---|---|
 | First install | Wizard generates 32 random bytes via `RandomNumberGenerator.GetBytes(32)`; writes to key file with `chmod 400` |
 | Application startup | Key file read into `IMemoryEncryptionService` singleton; file handle closed |
-| Key rotation (manual) | Re-encrypt all DEKs with new MEK; atomic swap of key file |
+| Key rotation (manual) | `securevault-admin.ps1 rotate-key`: re-encrypts all DEKs, MFA secrets and the audit key with a new MEK in one transaction, then swaps the key file. Can be resumed. |
 | Key file missing at startup | Application refuses to start; returns HTTP 503 to reverse proxy |
 
 **Selected strategy: Local key file** (see PRD §13, Decision #3). The key file is stored on a volume separate from the database, with permissions `chmod 400`. HashiCorp Vault support is planned for v2.0.
@@ -454,7 +454,7 @@ var config = new Argon2Config
 | Access Token | JWT (RS256) | 15 minutes | Memory (JS variable) — never localStorage |
 | Refresh Token | Opaque UUID | 8 hours (configurable) | HttpOnly Secure SameSite=Strict cookie |
 | MFA Challenge Token | JWT (HS256) | 5 minutes | Memory only |
-| API Token | SHA-256 hash stored | Configurable / no expiry | Caller stores raw value at creation |
+| API Token | SHA-256 hash stored; scope Read, ReadWrite or Admin | 90 days by default, at most `Auth:ApiTokenMaxDays` (365) | Caller stores raw value at creation |
 
 **JWT Claims (Access Token):**
 ```json
@@ -652,14 +652,15 @@ Format:   application/json
 | `POST` | `/secrets/{id}/versions/{ver}/restore` | Change | Make a historical value current |
 | `GET` | `/secrets/{id}/acl` | Change | Get secret ACL |
 | `PUT` | `/secrets/{id}/acl` | Change | Update secret ACL |
-| `POST` | `/secrets/import` | Super Admin | Bulk import (CSV / KeePass XML) |
+| `POST` | `/import` | Super Admin | Bulk import (CSV / KeePass XML); `dryRun` previews |
 
 #### Audit
 
 | Method | Path | Auth Required | Description |
 |---|---|---|---|
 | `GET` | `/audit` | Super Admin | Query audit log (filterable) |
-| `GET` | `/audit/export` | Super Admin | Export as CSV or JSON |
+| `GET` | `/audit/export` | Super Admin | Export as CSV |
+| `GET` | `/audit/verify` | Super Admin | Check the audit log for tampering |
 
 ### 8.3 Standard Response Envelopes
 
@@ -764,6 +765,14 @@ Content-Security-Policy:
 ---
 
 ## 10. Audit Logging
+
+### Tamper evidence and retention
+
+- `audit_log.hash` is an HMAC-SHA256 over the entry and the previous entry's hash. The HMAC key is random, wrapped by the MEK, and stored in `audit_chain`.
+- `audit_chain` also holds the signed start (anchor) and end (head) of the chain, so removing entries from either end shows.
+- Writes are serialized by an application lock, taken after the business changes are saved. If the head's signature is wrong, the vault keeps working but the chain is left visibly broken.
+- `RetentionCleanupJob` verifies the chain, then removes entries older than `Logging:AuditRetentionDays` through `dbo.trim_audit_log`. That procedure runs as the database owner and refuses entries less than 365 days old. The application's own login cannot delete from `audit_log`.
+- Not detectable from the database alone: restoring all of it to an earlier state. Syslog messages carry each entry's id and hash for that purpose.
 
 ### 10.1 Action Code Registry
 

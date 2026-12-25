@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Search, Plus, LogOut, Shield, Users, FileText, KeyRound, Folder, Trash2, UserCog } from 'lucide-react'
+import { Search, Plus, LogOut, Shield, Users, FileText, KeyRound, Folder, Trash2, Upload, UserCog } from 'lucide-react'
 import { secretsApi, foldersApi, type FolderNode } from '@/api'
 import { Pager } from '@/components/Pager'
 import { useAuth } from '@/hooks/useAuth'
@@ -85,6 +85,10 @@ export function VaultPage() {
             <Link to="/admin/folders"
               className="flex items-center gap-2 px-2 py-1.5 rounded text-sm hover:bg-accent">
               <Folder size={14} /> Folders
+            </Link>
+            <Link to="/admin/import"
+              className="flex items-center gap-2 px-2 py-1.5 rounded text-sm hover:bg-accent">
+              <Upload size={14} /> Import
             </Link>
             <Link to="/audit"
               className="flex items-center gap-2 px-2 py-1.5 rounded text-sm hover:bg-accent">

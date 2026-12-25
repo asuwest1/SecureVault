@@ -18,17 +18,9 @@ public record UserResponse(
 
 public record TemporaryPasswordResponse(string TemporaryPassword);  // Returned only once
 
-public record ApiTokenResponse(
-    Guid Id,
-    string Name,
-    DateTimeOffset? ExpiresAt,
-    DateTimeOffset CreatedAt,
-    DateTimeOffset? LastUsedAt
-);
-
 public record ApiTokenCreatedResponse(
     Guid Id,
     string Name,
     string Token,  // Returned only once at creation; never stored in plaintext
-    DateTimeOffset? ExpiresAt
+    DateTimeOffset ExpiresAt
 );

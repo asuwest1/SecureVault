@@ -20,13 +20,17 @@ public class UsersController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly IEncryptionService _encryption;
+    private const int DefaultTokenDays = 90;
+    private const int DefaultMaxTokenDays = 365;
     private readonly IAuditService _audit;
+    private readonly int _maxTokenDays;
 
-    public UsersController(AppDbContext db, IEncryptionService encryption, IAuditService audit)
+    public UsersController(AppDbContext db, IEncryptionService encryption, IAuditService audit, IConfiguration configuration)
     {
         _db = db;
         _encryption = encryption;
         _audit = audit;
+        _maxTokenDays = configuration.GetValue("Auth:ApiTokenMaxDays", DefaultMaxTokenDays);
     }
 
     [HttpGet]
@@ -306,15 +310,22 @@ public class UsersController : ControllerBase
         // Users can create tokens for themselves; super admins can create for any user
         if (User.FindFirstValue("purpose") != "access") return Forbid();
         if (!IsSuperAdmin() && callerId != id) return NotFound();
-        if (request.ExpiresAt.HasValue && request.ExpiresAt <= DateTimeOffset.UtcNow)
+        var now = DateTimeOffset.UtcNow;
+        var expiresAt = request.ExpiresAt ?? now.AddDays(Math.Min(DefaultTokenDays, _maxTokenDays));
+        if (expiresAt <= now)
             return BadRequest(new { error = "Token expiry must be in the future." });
+        // A day's grace, so that the end of the last day counts in every time zone
+        if (expiresAt > now.AddDays(_maxTokenDays + 1))
+            return BadRequest(new { error = $"Tokens can last at most {_maxTokenDays} days." });
 
         // Confirm the target user exists and is active before issuing a token.
         // Otherwise we'd happily mint a token that the api-token middleware
         // would reject on use, or fail with a DB FK violation if id is bogus.
-        var targetActive = await _db.Users
-            .AnyAsync(u => u.Id == id && u.IsActive, ct);
-        if (!targetActive) return NotFound();
+        var target = await _db.Users.AsNoTracking()
+            .FirstOrDefaultAsync(u => u.Id == id && u.IsActive, ct);
+        if (target == null) return NotFound();
+        if (request.Scope == ApiTokenScope.Admin && !target.IsSuperAdmin)
+            return BadRequest(new { error = "Only a Super Admin can have a token with full access." });
 
         var rawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
         var tokenHash = Convert.ToHexString(
@@ -326,14 +337,19 @@ public class UsersController : ControllerBase
             UserId = id,
             Name = request.Name,
             TokenHash = tokenHash,
-            ExpiresAt = request.ExpiresAt,
-            CreatedAt = DateTimeOffset.UtcNow
+            Scope = request.Scope,
+            ExpiresAt = expiresAt,
+            CreatedAt = now
         };
 
         _db.ApiTokens.Add(apiToken);
 
         await _audit.LogAsync(AuditAction.UserApiTokenCreated, callerId, User.FindFirstValue(ClaimTypes.Name),
-            "ApiToken", apiToken.Id, HttpContext.Connection.RemoteIpAddress?.ToString(), cancellationToken: ct);
+            "ApiToken", apiToken.Id, HttpContext.Connection.RemoteIpAddress?.ToString(),
+            new Dictionary<string, object?>
+            {
+                ["name"] = apiToken.Name, ["user_id"] = id, ["scope"] = apiToken.Scope.ToString(), ["expires_at"] = expiresAt
+            }, ct);
         return Created($"/api/v1/users/{id}/api-tokens/{apiToken.Id}", new ApiTokenCreatedResponse(
             apiToken.Id, apiToken.Name, rawToken, apiToken.ExpiresAt));
     }
@@ -343,7 +359,7 @@ public class UsersController : ControllerBase
     {
         if (!IsSuperAdmin() && User.FindFirstValue(ClaimTypes.NameIdentifier) != id.ToString()) return NotFound();
         return Ok(await _db.ApiTokens.AsNoTracking().Where(t => t.UserId == id)
-            .Select(t => new { t.Id, t.Name, t.ExpiresAt, t.IsRevoked, t.LastUsedAt }).ToListAsync(ct));
+            .Select(t => new { t.Id, t.Name, t.Scope, t.ExpiresAt, t.IsRevoked, t.LastUsedAt }).ToListAsync(ct));
     }
 
     [HttpDelete("{id:guid}/api-tokens/{tokenId:guid}")]

@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using SecureVault.Api.Models.Responses;
 using SecureVault.Core.Enums;
 using SecureVault.Infrastructure.Data;
+using SecureVault.Infrastructure.Services;
 
 namespace SecureVault.Api.Controllers;
 
@@ -57,6 +58,11 @@ public class AuditController : ControllerBase
         return Ok(new PagedResponse<AuditLogResponse>(items, page, pageSize, total));
     }
 
+    /// <summary>Checks that nothing in the log was changed, added or removed outside SecureVault.</summary>
+    [HttpGet("verify")]
+    public async Task<IActionResult> Verify([FromServices] AuditChain chain, CancellationToken ct) =>
+        Ok(await chain.VerifyAsync(_db, ct));
+
     /// <summary>
     /// Streams audit log as CSV — uses IAsyncEnumerable to avoid buffering.
     /// </summary>
@@ -88,8 +94,10 @@ public class AuditController : ControllerBase
 
     private static string CsvEscape(string? value)
     {
-        if (value == null) return string.Empty;
-        if (value.Contains(',') || value.Contains('"') || value.Contains('\n'))
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        // Failed sign-ins record whatever was typed. Stop spreadsheets running it as a formula.
+        if ("=+-@\t\r".Contains(value[0])) value = "'" + value;
+        if (value.IndexOfAny([',', '"', '\n', '\r']) >= 0)
             return $"\"{value.Replace("\"", "\"\"")}\"";
         return value;
     }

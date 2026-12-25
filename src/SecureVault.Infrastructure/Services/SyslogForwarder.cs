@@ -90,6 +90,8 @@ public class SyslogForwarder : IDisposable
         var timestamp = entry.EventTime.ToString("o");
         var message = JsonSerializer.Serialize(new
         {
+            id = entry.Id,
+            hash = entry.Hash == null ? null : Convert.ToHexString(entry.Hash),
             action = entry.Action.ToString(),
             actor = entry.ActorUsername,
             actor_id = entry.ActorUserId,

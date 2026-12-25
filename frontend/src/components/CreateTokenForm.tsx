@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { errorMessage, usersApi } from '@/api'
+import { errorMessage, usersApi, type ApiTokenScope } from '@/api'
+import { useAuthStore } from '@/stores/authStore'
 import { ErrorBanner } from '@/components/ErrorBanner'
 import { copyWithAutoClear } from '@/utils/clipboard'
 
@@ -13,6 +14,7 @@ function dateFromNow(days: number) {
 
 export function CreateTokenForm({ userId }: { userId: string }) {
   const cache = useQueryClient()
+  const isSuperAdmin = useAuthStore(s => s.isSuperAdmin)
   const [created, setCreated] = useState<{ name: string; token: string } | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -21,13 +23,13 @@ export function CreateTokenForm({ userId }: { userId: string }) {
     event.preventDefault()
     const element = event.currentTarget
     const form = new FormData(element)
-    const expires = String(form.get('expires'))
     setBusy(true)
     setError('')
     try {
       // The end of the chosen day, in the user's own time zone
-      const expiresAt = expires ? new Date(`${expires}T23:59:59`).toISOString() : undefined
-      const result = await usersApi.createApiToken(userId, { name: String(form.get('name')).trim(), expiresAt })
+      const expiresAt = new Date(`${String(form.get('expires'))}T23:59:59`).toISOString()
+      const scope = form.get('scope') as ApiTokenScope
+      const result = await usersApi.createApiToken(userId, { name: String(form.get('name')).trim(), scope, expiresAt })
       setCreated({ name: result.name, token: result.token })
       element.reset()
       await cache.invalidateQueries({ queryKey: ['api-tokens', userId] })
@@ -50,9 +52,14 @@ export function CreateTokenForm({ userId }: { userId: string }) {
     </div>}
     <form onSubmit={create} className="flex flex-wrap items-end gap-3">
       <label className="block">Name<input name="name" required maxLength={100} pattern=".*\S.*" placeholder="e.g. build-server" className={inputClass} /></label>
-      <label className="block">Expires<input name="expires" type="date" min={dateFromNow(0)} defaultValue={dateFromNow(90)} className={inputClass} /></label>
+      <label className="block">Expires<input name="expires" type="date" required min={dateFromNow(0)} max={dateFromNow(365)} defaultValue={dateFromNow(90)} className={inputClass} /></label>
+      <label className="block">Can<select name="scope" className={inputClass}>
+        <option value="Read">read secrets</option>
+        <option value="ReadWrite">read and change secrets</option>
+        {isSuperAdmin && <option value="Admin">do everything, including administration</option>}
+      </select></label>
       <button disabled={busy} className="border rounded p-2 disabled:opacity-50">Create token</button>
     </form>
-    <p className="text-sm text-muted-foreground">A token can do everything you can, without MFA. Clear the date for one that never expires.</p>
+    <p className="text-sm text-muted-foreground">A token works without MFA, on the secrets you have access to yourself. It can last up to a year.</p>
   </div>
 }

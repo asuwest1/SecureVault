@@ -16,21 +16,12 @@ public class SecretNotes
 
     public SecretNotes(IEncryptionService encryption) => _encryption = encryption;
 
-    public void Set(Secret secret, string? notes)
-    {
-        (secret.NotesEnc, secret.NotesDekEnc) = Encrypt(notes);
-        secret.LegacyNotes = null;
-    }
+    public void Set(Secret secret, string? notes) => (secret.NotesEnc, secret.NotesDekEnc) = Encrypt(notes);
 
-    public string? Get(Secret secret) => Decrypt(secret.LegacyNotes, secret.NotesEnc, secret.NotesDekEnc);
+    public string? Get(Secret secret) => Decrypt(secret.NotesEnc, secret.NotesDekEnc);
 
-    /// <summary>
-    /// Plaintext wins if there is any: it only exists on rows not converted yet, or edited by
-    /// an older version of the application after they were.
-    /// </summary>
-    public string? Decrypt(string? legacyNotes, byte[]? notesEnc, byte[]? notesDekEnc)
+    public string? Decrypt(byte[]? notesEnc, byte[]? notesDekEnc)
     {
-        if (!string.IsNullOrEmpty(legacyNotes)) return legacyNotes;
         if (notesEnc == null || notesDekEnc == null) return null;
 
         var dek = _encryption.UnwrapDek(notesDekEnc);
@@ -48,7 +39,7 @@ public class SecretNotes
     }
 
     /// <summary>Returns (nonce ∥ ciphertext ∥ tag, wrapped key), or nulls for empty notes.</summary>
-    public (byte[]? NotesEnc, byte[]? NotesDekEnc) Encrypt(string? notes)
+    private (byte[]? NotesEnc, byte[]? NotesDekEnc) Encrypt(string? notes)
     {
         if (string.IsNullOrEmpty(notes)) return (null, null);
 

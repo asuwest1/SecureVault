@@ -5,6 +5,7 @@ using AspNetCoreRateLimit;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.IdentityModel.Tokens;
 using Serilog;
 using Serilog.Core;
@@ -15,17 +16,29 @@ using SecureVault.Core.Interfaces;
 using SecureVault.Infrastructure.Data;
 using SecureVault.Infrastructure.Services;
 
-var builder = WebApplication.CreateBuilder(args);
+if (await MaintenanceCommands.TryRunAsync(args) is { } exitCode) return exitCode;
+
+// A Windows service starts in System32, so point it at its own files
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    ContentRootPath = WindowsServiceHelpers.IsWindowsService() ? AppContext.BaseDirectory : default
+});
+builder.Services.AddWindowsService(options => options.ServiceName = "SecureVault");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Serilog — configured first; includes log-scrubbing for sensitive fields
 // ─────────────────────────────────────────────────────────────────────────────
-Log.Logger = new LoggerConfiguration()
+var logging = new LoggerConfiguration()
     .ReadFrom.Configuration(builder.Configuration)
     .Enrich.FromLogContext()
     .Destructure.ByTransforming<object>(obj => ScrubSensitiveFields(obj))
-    .WriteTo.Console()
-    .CreateLogger();
+    .WriteTo.Console();
+// A service has no console, so production sets this to a folder
+if (builder.Configuration["Logging:Directory"] is { Length: > 0 } logDirectory)
+    logging.WriteTo.File(Path.Combine(logDirectory, "securevault-.log"),
+        rollingInterval: RollingInterval.Day, retainedFileCountLimit: 90);
+Log.Logger = logging.CreateLogger();
 
 builder.Host.UseSerilog();
 
@@ -51,6 +64,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 // ─────────────────────────────────────────────────────────────────────────────
 builder.Services.AddSingleton<IEncryptionService, EncryptionService>();
 builder.Services.AddSingleton<SecretNotes>();
+builder.Services.AddSingleton<AuditChain>();
 builder.Services.AddScoped<IAuditService, AuditService>();
 builder.Services.AddScoped<IPermissionService, PermissionService>();
 builder.Services.AddSingleton<SyslogForwarder>();
@@ -70,9 +84,6 @@ if (useDirectory)
 
 // Background job for retention/cleanup
 builder.Services.AddHostedService<RetentionCleanupJob>();
-
-// One-time encryption of notes stored in plaintext by older versions
-builder.Services.AddHostedService<NotesEncryptionJob>();
 
 // ─────────────────────────────────────────────────────────────────────────────
 // JWT Authentication — RS256, no clock skew
@@ -163,6 +174,9 @@ builder.Services.AddAuthorization(options =>
 // ─────────────────────────────────────────────────────────────────────────────
 builder.Services.AddMemoryCache();
 builder.Services.Configure<IpRateLimitOptions>(builder.Configuration.GetSection("IpRateLimiting"));
+// By default the limiter believes an X-Real-IP header, which any caller can make up. The
+// connection's address is already the real one, thanks to UseForwardedHeaders.
+builder.Services.PostConfigure<IpRateLimitOptions>(options => options.RealIpHeader = "");
 builder.Services.Configure<ClientRateLimitOptions>(builder.Configuration.GetSection("ClientRateLimiting"));
 builder.Services.AddInMemoryRateLimiting();
 builder.Services.AddSingleton<IRateLimitConfiguration, RateLimitConfiguration>();
@@ -312,7 +326,20 @@ app.MapControllers();
 // SPA fallback — serve index.html for client-side routes
 app.MapFallbackToFile("index.html");
 
-app.Run();
+try
+{
+    app.Run();
+    return 0;
+}
+catch (Exception ex) when (ex is not HostAbortedException)
+{
+    Log.Fatal(ex, "SecureVault could not start");
+    throw;
+}
+finally
+{
+    Log.CloseAndFlush();
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Log scrubbing: remove sensitive field values from structured log output

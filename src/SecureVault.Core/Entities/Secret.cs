@@ -9,11 +9,7 @@ public class Secret
     public string? Username { get; set; }
     public string? Url { get; set; }
 
-    /// <summary>
-    /// Plaintext notes from older versions. Always null once NotesEncryptionJob has run.
-    /// Read and write notes through SecretNotes, never directly.
-    /// </summary>
-    public string? LegacyNotes { get; set; }
+    // Encrypted notes. Read and write them through SecretNotes, never directly.
     public byte[]? NotesEnc { get; set; }
     public byte[]? NotesDekEnc { get; set; }
 

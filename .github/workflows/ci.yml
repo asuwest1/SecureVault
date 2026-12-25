@@ -201,6 +201,7 @@ jobs:
             -o ./publish
           mkdir -p ./publish/wwwroot
           cp -r frontend/dist/* ./publish/wwwroot/
+          cp -r scripts INSTALL.md USER_GUIDE.md ./publish/
 
       - name: Zip release bundle
         run: |

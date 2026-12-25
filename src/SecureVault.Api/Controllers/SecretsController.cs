@@ -480,14 +480,14 @@ public class SecretsController : ControllerBase
     {
         var matches = new List<Guid>();
         var rows = secrets
-            .Where(s => s.NotesEnc != null || s.LegacyNotes != null)
-            .Select(s => new { s.Id, s.LegacyNotes, s.NotesEnc, s.NotesDekEnc })
+            .Where(s => s.NotesEnc != null)
+            .Select(s => new { s.Id, s.NotesEnc, s.NotesDekEnc })
             .AsAsyncEnumerable();
         await foreach (var row in rows.WithCancellation(ct))
         {
             try
             {
-                if (_notes.Decrypt(row.LegacyNotes, row.NotesEnc, row.NotesDekEnc)
+                if (_notes.Decrypt(row.NotesEnc, row.NotesDekEnc)
                         ?.Contains(text, StringComparison.OrdinalIgnoreCase) == true)
                     matches.Add(row.Id);
             }

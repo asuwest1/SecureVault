@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SecureVault.Core.Entities;
 using SecureVault.Core.Enums;
@@ -14,20 +13,19 @@ namespace SecureVault.Infrastructure.Services;
 public class AuditService : IAuditService
 {
     private readonly AppDbContext _db;
+    private readonly AuditChain _chain;
     private readonly SyslogForwarder _syslog;
     private readonly ILogger<AuditService> _logger;
 
-    public AuditService(
-        AppDbContext db,
-        SyslogForwarder syslog,
-        ILogger<AuditService> logger)
+    public AuditService(AppDbContext db, AuditChain chain, SyslogForwarder syslog, ILogger<AuditService> logger)
     {
         _db = db;
+        _chain = chain;
         _syslog = syslog;
         _logger = logger;
     }
 
-    public async Task LogAsync(
+    public Task LogAsync(
         AuditAction action,
         Guid? actorUserId = null,
         string? actorUsername = null,
@@ -35,9 +33,8 @@ public class AuditService : IAuditService
         Guid? targetId = null,
         string? ipAddress = null,
         Dictionary<string, object?>? detail = null,
-        CancellationToken cancellationToken = default)
-    {
-        var entry = new AuditLog
+        CancellationToken cancellationToken = default) =>
+        LogAsync([new AuditLog
         {
             Action = action,
             ActorUserId = actorUserId,
@@ -47,22 +44,22 @@ public class AuditService : IAuditService
             IpAddress = ipAddress,
             Detail = detail,                  // Never contains decrypted values, DEK, or nonce
             EventTime = DateTimeOffset.UtcNow
-        };
+        }], cancellationToken);
 
+    public async Task LogAsync(IReadOnlyList<AuditLog> entries, CancellationToken cancellationToken = default)
+    {
         try
         {
-            // EF saves the pending business changes and audit insert in one transaction.
-            _db.AuditLogs.Add(entry);
-            await _db.SaveChangesAsync(cancellationToken);
-
-            // Fire-and-forget syslog — unavailability must not block request
-            _syslog.Forward(entry);
+            await _chain.AppendAsync(_db, entries, cancellationToken);
         }
         catch (Exception ex)
         {
             // Fail closed; callers must not disclose secrets after audit failure.
-            _logger.LogError(ex, "Failed to write audit log entry for action {Action}", action);
+            _logger.LogError(ex, "Failed to write audit log entry for action {Action}", entries[0].Action);
             throw;
         }
+
+        // Fire-and-forget syslog — unavailability must not block request
+        foreach (var entry in entries) _syslog.Forward(entry);
     }
 }

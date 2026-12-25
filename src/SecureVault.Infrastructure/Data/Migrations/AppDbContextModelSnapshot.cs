@@ -34,7 +34,7 @@ namespace SecureVault.Infrastructure.Data.Migrations
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("SYSUTCDATETIME()");
 
-                    b.Property<DateTimeOffset?>("ExpiresAt")
+                    b.Property<DateTimeOffset>("ExpiresAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("expires_at");
 
@@ -53,6 +53,10 @@ namespace SecureVault.Infrastructure.Data.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)")
                         .HasColumnName("name");
+
+                    b.Property<int>("Scope")
+                        .HasColumnType("int")
+                        .HasColumnName("scope");
 
                     b.Property<string>("TokenHash")
                         .IsRequired()
@@ -75,6 +79,55 @@ namespace SecureVault.Infrastructure.Data.Migrations
                         .HasDatabaseName("ix_api_tokens_user_id");
 
                     b.ToTable("api_tokens", (string)null);
+                });
+
+            modelBuilder.Entity("SecureVault.Core.Entities.AuditChainState", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int")
+                        .HasColumnName("id");
+
+                    b.Property<byte[]>("AnchorHash")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varbinary(32)")
+                        .HasColumnName("anchor_hash");
+
+                    b.Property<long>("AnchorId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("anchor_id");
+
+                    b.Property<byte[]>("AnchorMac")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varbinary(32)")
+                        .HasColumnName("anchor_mac");
+
+                    b.Property<byte[]>("HeadHash")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varbinary(32)")
+                        .HasColumnName("head_hash");
+
+                    b.Property<long>("HeadId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("head_id");
+
+                    b.Property<byte[]>("HeadMac")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varbinary(32)")
+                        .HasColumnName("head_mac");
+
+                    b.Property<byte[]>("KeyEnc")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)")
+                        .HasColumnName("key_enc");
+
+                    b.HasKey("Id")
+                        .HasName("pk_audit_chain");
+
+                    b.ToTable("audit_chain", (string)null);
                 });
 
             modelBuilder.Entity("SecureVault.Core.Entities.AuditLog", b =>
@@ -108,6 +161,11 @@ namespace SecureVault.Infrastructure.Data.Migrations
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("event_time")
                         .HasDefaultValueSql("SYSUTCDATETIME()");
+
+                    b.Property<byte[]>("Hash")
+                        .HasMaxLength(32)
+                        .HasColumnType("varbinary(32)")
+                        .HasColumnName("hash");
 
                     b.Property<string>("IpAddress")
                         .HasMaxLength(45)
@@ -400,11 +458,6 @@ namespace SecureVault.Infrastructure.Data.Migrations
                         .IsRequired()
                         .HasColumnType("varbinary(max)")
                         .HasColumnName("nonce");
-
-                    b.Property<string>("LegacyNotes")
-                        .HasMaxLength(4096)
-                        .HasColumnType("nvarchar(max)")
-                        .HasColumnName("notes");
 
                     b.Property<byte[]>("NotesDekEnc")
                         .HasColumnType("varbinary(max)")

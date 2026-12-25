@@ -23,6 +23,8 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.10" />
     <!-- Rate limiting -->
     <PackageReference Include="AspNetCoreRateLimit" Version="5.0.0" />
+    <!-- Run as a Windows service -->
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="8.0.1" />
     <!-- Structured logging -->
     <PackageReference Include="Serilog.AspNetCore" Version="8.0.3" />
     <!-- Note: Microsoft.AspNetCore.Mvc.DataAnnotations is part of the ASP.NET Core shared

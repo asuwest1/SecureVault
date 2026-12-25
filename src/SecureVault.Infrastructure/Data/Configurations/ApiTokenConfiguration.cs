@@ -15,6 +15,7 @@ public class ApiTokenConfiguration : IEntityTypeConfiguration<ApiToken>
         builder.Property(t => t.UserId).HasColumnName("user_id").IsRequired();
         builder.Property(t => t.Name).HasColumnName("name").HasMaxLength(100).IsRequired();
         builder.Property(t => t.TokenHash).HasColumnName("token_hash").HasMaxLength(256).IsRequired();
+        builder.Property(t => t.Scope).HasColumnName("scope").HasConversion<int>();
         builder.Property(t => t.ExpiresAt).HasColumnName("expires_at");
         builder.Property(t => t.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("SYSUTCDATETIME()");
         builder.Property(t => t.LastUsedAt).HasColumnName("last_used_at");

@@ -92,7 +92,7 @@ public class DirectoryAccountService
         var users = await _db.Users.Include(u => u.UserRoles)
             .Where(u => u.IsLdapUser && u.IsActive && u.DirectoryId != null &&
                 (u.UserRoles.Any(r => r.FromDirectory) ||
-                 u.ApiTokens.Any(t => !t.IsRevoked && (t.ExpiresAt == null || t.ExpiresAt > now)) ||
+                 u.ApiTokens.Any(t => !t.IsRevoked && t.ExpiresAt > now) ||
                  _db.RefreshTokens.Any(t => t.UserId == u.Id && !t.IsRevoked && t.ExpiresAt > now)))
             .ToListAsync(ct);
 

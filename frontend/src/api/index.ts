@@ -336,6 +336,8 @@ export const rolesApi = {
 // Users API
 // ─────────────────────────────────────────────────────────────────────────────
 
+export type ApiTokenScope = 'Read' | 'ReadWrite' | 'Admin'
+
 export interface UserSummary {
   id: string
   username: string
@@ -362,7 +364,7 @@ export const usersApi = {
     apiRequest<void>(`/users/${id}/roles`, { method: 'POST', body: JSON.stringify({ roleId }) }),
   removeRole: (id: string, roleId: string) =>
     apiRequest<void>(`/users/${id}/roles/${roleId}`, { method: 'DELETE' }),
-  createApiToken: (id: string, data: { name: string; expiresAt?: string }) =>
+  createApiToken: (id: string, data: { name: string; scope: ApiTokenScope; expiresAt?: string }) =>
     apiRequest<{ name: string; token: string }>(`/users/${id}/api-tokens`, { method: 'POST', body: JSON.stringify(data) }),
 }
 
@@ -370,7 +372,41 @@ export const usersApi = {
 // Audit API
 // ─────────────────────────────────────────────────────────────────────────────
 
+export interface ImportResult {
+  secrets: number
+  existing: number
+  newFolders: string[]
+  skipped: string[]
+  warnings: string[]
+}
+
+export const importApi = {
+  run: (data: { content: string; folderId: string; dryRun: boolean }) =>
+    apiRequest<ImportResult>('/import', { method: 'POST', body: JSON.stringify(data) }),
+}
+
+export interface AuditEntry {
+  id: number
+  eventTime: string
+  action: string
+  actorUsername?: string
+  targetType?: string
+  targetId?: string
+  ipAddress?: string
+}
+
+export interface AuditCheck {
+  valid: boolean
+  checked: number
+  unprotected: number
+  since?: string
+  problemEntryId?: number
+  problem?: string
+}
+
 export const auditApi = {
+  verify: () => apiRequest<AuditCheck>('/audit/verify'),
+
   list: (params?: Record<string, string | number | undefined>) => {
     const qs = params
       ? '?' + new URLSearchParams(
@@ -379,7 +415,7 @@ export const auditApi = {
             .map(([k, v]) => [k, String(v)])
         ).toString()
       : ''
-    return apiRequest<{ items: unknown[]; totalCount: number }>(`/audit${qs}`)
+    return apiRequest<{ items: AuditEntry[]; totalCount: number }>(`/audit${qs}`)
   },
 
   /**

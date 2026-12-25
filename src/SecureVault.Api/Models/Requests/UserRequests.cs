@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using SecureVault.Core.Enums;
 
 namespace SecureVault.Api.Models.Requests;
 
@@ -20,5 +21,6 @@ public record AssignRoleRequest([Required] Guid RoleId);
 
 public record CreateApiTokenRequest(
     [Required, StringLength(100)] string Name,
+    [EnumDataType(typeof(ApiTokenScope))] ApiTokenScope Scope = ApiTokenScope.Read,
     DateTimeOffset? ExpiresAt = null
 );

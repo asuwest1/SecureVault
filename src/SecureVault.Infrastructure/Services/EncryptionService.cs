@@ -24,18 +24,26 @@ public sealed class EncryptionService : IEncryptionService, IDisposable
     public EncryptionService(IConfiguration configuration, ILogger<EncryptionService> logger)
     {
         _logger = logger;
-        _mek = LoadMek(configuration);
+        _mek = LoadMek(KeyFilePath(configuration));
         _logger.LogInformation("Master Encryption Key loaded successfully ({Bytes} bytes)", _mek.Length);
     }
 
-    private static byte[] LoadMek(IConfiguration configuration)
+    /// <summary>Uses a particular key file, for key rotation.</summary>
+    public EncryptionService(string keyFilePath, ILogger<EncryptionService> logger)
     {
-        var keyFilePath = Environment.GetEnvironmentVariable("SECUREVAULT_KEY_FILE")
+        _logger = logger;
+        _mek = LoadMek(keyFilePath);
+    }
+
+    public static string KeyFilePath(IConfiguration configuration) =>
+        Environment.GetEnvironmentVariable("SECUREVAULT_KEY_FILE")
             ?? configuration["Encryption:KeyFilePath"]
             ?? throw new InvalidOperationException(
                 "MEK key file path not configured. Set SECUREVAULT_KEY_FILE environment variable " +
                 "or Encryption:KeyFilePath in appsettings.");
 
+    private static byte[] LoadMek(string keyFilePath)
+    {
         if (!File.Exists(keyFilePath))
             throw new FileNotFoundException(
                 $"MEK key file not found at '{keyFilePath}'. " +
