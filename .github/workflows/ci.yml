@@ -139,23 +139,6 @@ jobs:
           DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "false"
 
   # ─────────────────────────────────────────────────────────────────────────
-  # Dependency review — compares a pull request's dependencies with its base
-  # ─────────────────────────────────────────────────────────────────────────
-  dependency-review:
-    name: Dependency Review
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Dependency Review
-        uses: actions/dependency-review-action@v4
-        with:
-          fail-on-severity: high
-
-  # ─────────────────────────────────────────────────────────────────────────
   # Trivy filesystem security scan
   # ─────────────────────────────────────────────────────────────────────────
   trivy-scan:

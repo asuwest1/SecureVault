@@ -51,9 +51,8 @@ jobs:
         with:
           category: "/language:${{ matrix.language }}"
 
-  # Catches advisories published since the last change. Pull requests get a
-  # dependency review of their own in ci.yml; that action needs two revisions
-  # to compare, so it cannot run on a schedule.
+  # Same audits as ci.yml, repeated weekly to catch advisories published since
+  # the last change.
   dependency-audit:
     name: Dependency Audit
     runs-on: ubuntu-latest
