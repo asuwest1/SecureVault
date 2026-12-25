@@ -153,10 +153,7 @@ Changing the value keeps the old one as a version. Up to 20 previous versions ar
 1. Open the secret's actions menu and select **Delete**.
 2. Confirm the deletion in the dialog.
 
-Deleted secrets are soft-deleted and retained for 30 days before permanent removal. Anyone with **Change** permission on a deleted secret can restore it. There is no screen for this yet; use the API:
-
-- `GET /api/v1/secrets/deleted` lists the deleted secrets you can restore.
-- `POST /api/v1/secrets/{secretId}/restore` restores one.
+Deleted secrets are kept in the **Trash** for 30 days, then removed for good. Open **Trash** from the sidebar and click **Restore** to bring one back. You see the secrets you have **Change** permission on.
 
 ### Search and Filter
 
@@ -173,8 +170,7 @@ Folders organize secrets hierarchically (up to 10 levels deep).
 
 ### Create a Folder
 
-1. In the folder tree, right-click a parent folder (or the root) and select **New Folder**.
-2. Enter a name and click **Create**.
+Super Admins manage folders under **Admin → Folders**. Enter a name under **New top-level folder**, or select a folder and use **New subfolder**. The same page renames and deletes folders. A folder can be deleted once it has no subfolders and no secrets, including secrets in the trash.
 
 ### Move a Secret to a Folder
 
@@ -182,7 +178,7 @@ Edit the secret and change the **Folder** field.
 
 ### Folder Permissions
 
-A role's permissions can be applied at the folder level, granting access to all secrets within that folder. This is managed from the **Admin → Roles** page (see [Roles and Permissions](#7-roles-and-permissions)).
+Select a folder in **Admin → Folders**, choose a role and click **Add with View**, then tick what else the role may do. Changes are saved straight away, and apply to every secret in the folder and its subfolders.
 
 ---
 
@@ -207,32 +203,21 @@ Removing the last role from a secret lifts the restriction, and folder permissio
 
 ### Create a Role (Administrators)
 
-1. Go to **Admin → Roles**.
-2. Click **+ New Role**.
-3. Enter a **Name** and optional **Description**.
-4. Click **Create**.
+Go to **Admin → Roles**, fill in **New role** and click **Create role**.
 
 ### Assign Permissions to a Role
 
-1. Open the role in **Admin → Roles**.
-2. Under **Secret Access Control**, select the secret or folder.
-3. Toggle the desired permissions (View, Add, Change, Delete).
-4. Click **Save ACL**.
+For a whole folder, use **Admin → Folders** (see [Folders](#6-folders)).
+
+To restrict a single secret, open it and use the **Access** section at the bottom. Adding the first role restricts the secret to the roles listed there. Removing the last one lifts the restriction.
 
 ### Delete a Role
 
-Deleting a role removes it from its users, folders and secrets. A role cannot be deleted while a secret is restricted to that role alone, because the secret would open up to everyone with folder access. `GET /api/v1/roles/{roleId}/impact` shows what would be affected.
+Deleting a role removes it from its users, folders and secrets. A role cannot be deleted while a secret is restricted to that role alone, because the secret would open up to everyone with folder access. **Delete role** in **Admin → Roles** shows what would be affected before you confirm.
 
-### Assign a Role to a User
+### Add or Remove Members
 
-1. Go to **Admin → Users** and open the user's profile.
-2. Under **Roles**, click **+ Add Role** and select the role.
-3. Click **Save**.
-
-### Remove a Role from a User
-
-1. Open the user's profile in **Admin → Users**.
-2. Under **Roles**, click **Remove** next to the role to revoke.
+Select the role in **Admin → Roles**. Under **Members**, choose a user and click **Add member**, or click **Remove** next to one. Roles given through a directory group can only be changed in the directory. Changing someone's roles signs them out.
 
 ---
 
@@ -260,11 +245,10 @@ Secret values are never displayed automatically. You must explicitly reveal them
 
 SecureVault keeps up to **20 previous versions** of each secret value.
 
-You need **Change** permission on the secret. There is no screen for this yet; use the API:
+You need **Change** permission on the secret. Open it and scroll to **Previous values**:
 
-- `GET /api/v1/secrets/{secretId}/versions` lists previous versions.
-- `GET /api/v1/secrets/{secretId}/versions/{number}` reveals a previous value. This is recorded in the audit log.
-- `POST /api/v1/secrets/{secretId}/versions/{number}/restore` makes it the current value. The value it replaces becomes a version, so you can undo this.
+- **Reveal** shows an old value for 30 seconds. This is recorded in the audit log.
+- **Restore** makes it the current value. The value it replaces is kept as a version, so you can undo this.
 
 ---
 
@@ -274,10 +258,11 @@ API tokens allow non-interactive access to SecureVault (e.g., for CI/CD pipeline
 
 ### Create an API Token
 
-Create tokens through `POST /api/v1/users/{userId}/api-tokens`, authenticated
-with a completed-login access token. Send `{ "name": "ci-pipeline-prod", "expiresAt": "2026-12-31T00:00:00Z" }`.
-The expiry is optional but recommended. Copy the returned `token` immediately;
-it is not returned by the token-list endpoint. API tokens cannot mint new tokens.
+1. Open **Account security → API tokens** from the vault sidebar.
+2. Enter a name and an expiry date, and click **Create token**. The date defaults to 90 days from now; clear it for a token that never expires.
+3. Copy the token. It is shown only once.
+
+A token can do everything you can, without MFA. Tokens cannot create other tokens.
 
 ### Use an API Token
 

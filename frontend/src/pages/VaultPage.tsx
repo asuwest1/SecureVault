@@ -1,16 +1,25 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Search, Plus, LogOut, Shield, Users, FileText, KeyRound } from 'lucide-react'
-import { secretsApi, foldersApi } from '@/api'
+import { Search, Plus, LogOut, Shield, Users, FileText, KeyRound, Folder, Trash2, UserCog } from 'lucide-react'
+import { secretsApi, foldersApi, type FolderNode } from '@/api'
+import { Pager } from '@/components/Pager'
 import { useAuth } from '@/hooks/useAuth'
 import { useDebounced } from '@/hooks/useDebounced'
+
+const pageSize = 50
+
+function withDepth(nodes: FolderNode[], depth = 0): { folder: FolderNode; depth: number }[] {
+  return nodes.flatMap(folder => [{ folder, depth }, ...withDepth(folder.children, depth + 1)])
+}
 
 export function VaultPage() {
   const { username, isSuperAdmin, logout } = useAuth()
   const [search, setSearch] = useState('')
   const settledSearch = useDebounced(search)
   const [selectedFolder, setSelectedFolder] = useState<string | undefined>()
+  const [page, setPage] = useState(1)
+  const selectFolder = (id?: string) => { setSelectedFolder(id); setPage(1) }
 
   const { data: folders } = useQuery({
     queryKey: ['folders'],
@@ -18,10 +27,12 @@ export function VaultPage() {
   })
 
   const { data: secrets, isLoading } = useQuery({
-    queryKey: ['secrets', settledSearch, selectedFolder],
+    queryKey: ['secrets', settledSearch, selectedFolder, page],
     queryFn: () => secretsApi.list({
       query: settledSearch || undefined,
       folderId: selectedFolder,
+      page,
+      pageSize,
     }),
     staleTime: 10_000,
   })
@@ -41,16 +52,17 @@ export function VaultPage() {
         <nav className="flex-1 p-2 overflow-y-auto">
           <div className="text-xs font-medium text-muted-foreground px-2 py-1 mb-1">FOLDERS</div>
           <button
-            onClick={() => setSelectedFolder(undefined)}
+            onClick={() => selectFolder()}
             className={`w-full text-left px-2 py-1.5 rounded text-sm hover:bg-accent ${!selectedFolder ? 'bg-accent' : ''}`}
           >
             All Secrets
           </button>
-          {folders?.map((folder) => (
+          {withDepth(folders ?? []).map(({ folder, depth }) => (
             <button
               key={folder.id}
-              onClick={() => setSelectedFolder(folder.id)}
-              className={`w-full text-left px-2 py-1.5 rounded text-sm hover:bg-accent ${
+              onClick={() => selectFolder(folder.id)}
+              style={{ paddingLeft: `${0.5 + depth}rem` }}
+              className={`w-full text-left pr-2 py-1.5 rounded text-sm hover:bg-accent ${
                 selectedFolder === folder.id ? 'bg-accent' : ''
               }`}
             >
@@ -66,6 +78,14 @@ export function VaultPage() {
               className="flex items-center gap-2 px-2 py-1.5 rounded text-sm hover:bg-accent">
               <Users size={14} /> Users
             </Link>
+            <Link to="/admin/roles"
+              className="flex items-center gap-2 px-2 py-1.5 rounded text-sm hover:bg-accent">
+              <UserCog size={14} /> Roles
+            </Link>
+            <Link to="/admin/folders"
+              className="flex items-center gap-2 px-2 py-1.5 rounded text-sm hover:bg-accent">
+              <Folder size={14} /> Folders
+            </Link>
             <Link to="/audit"
               className="flex items-center gap-2 px-2 py-1.5 rounded text-sm hover:bg-accent">
               <FileText size={14} /> Audit Log
@@ -78,6 +98,9 @@ export function VaultPage() {
         )}
 
         <div className="p-2 border-t border-border">
+          <Link to="/trash" className="flex items-center gap-2 px-2 py-1.5 rounded text-sm hover:bg-accent">
+            <Trash2 size={14} /> Trash
+          </Link>
           <Link to="/account/security" className="block p-2 text-sm">Account security</Link>
           <button
             onClick={() => logout()}
@@ -98,7 +121,7 @@ export function VaultPage() {
               type="search"
               placeholder="Search secrets..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setPage(1) }}
               className="w-full pl-9 pr-3 py-2 border border-input rounded-md text-sm
                          focus:outline-none focus:ring-2 focus:ring-ring"
             />
@@ -115,7 +138,7 @@ export function VaultPage() {
             <div className="text-center text-muted-foreground py-8">Loading...</div>
           ) : secrets?.items.length === 0 ? (
             <div className="text-center text-muted-foreground py-8">
-              No secrets found. Create your first secret.
+              No secrets found.
             </div>
           ) : (
             <div className="space-y-2">
@@ -149,6 +172,7 @@ export function VaultPage() {
               ))}
             </div>
           )}
+          <Pager page={page} pageSize={pageSize} total={secrets?.totalCount ?? 0} onPage={setPage} />
         </div>
       </main>
     </div>

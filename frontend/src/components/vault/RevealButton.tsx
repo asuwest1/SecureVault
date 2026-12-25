@@ -7,6 +7,8 @@ const REVEAL_TIMEOUT_SECONDS = 30
 
 interface RevealButtonProps {
   secretId: string
+  /** Reveals a previous value instead of the current one. */
+  versionNumber?: number
   onError?: (message: string) => void
 }
 
@@ -21,7 +23,7 @@ interface RevealButtonProps {
  * 5. Component unmount → clear value from state (navigate-away protection)
  * 6. Copy button → clipboard auto-cleared after 30 seconds
  */
-export function RevealButton({ secretId, onError }: RevealButtonProps) {
+export function RevealButton({ secretId, versionNumber, onError }: RevealButtonProps) {
   const [value, setValue] = useState<string | null>(null)
   const [isVisible, setIsVisible] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
@@ -68,7 +70,9 @@ export function RevealButton({ secretId, onError }: RevealButtonProps) {
 
     setIsLoading(true)
     try {
-      const result = await secretsApi.getValue(secretId)
+      const result = versionNumber === undefined
+        ? await secretsApi.getValue(secretId)
+        : await secretsApi.getVersionValue(secretId, versionNumber)
       setValue(result.value)
       setIsVisible(false)  // Masked by default
       startCountdown()
@@ -78,7 +82,7 @@ export function RevealButton({ secretId, onError }: RevealButtonProps) {
     } finally {
       setIsLoading(false)
     }
-  }, [value, secretId, startCountdown, onError])
+  }, [value, secretId, versionNumber, startCountdown, onError])
 
   const handleCopy = useCallback(async () => {
     if (!value) return

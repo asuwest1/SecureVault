@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiRequest, authApi, errorMessage } from '@/api'
+import { CreateTokenForm } from '@/components/CreateTokenForm'
 import { ChangePasswordForm } from '@/components/ChangePasswordForm'
 import { MfaSetup } from '@/components/MfaSetup'
 import { RecoveryCodes } from '@/components/RecoveryCodes'
@@ -67,10 +68,11 @@ export function AccountSecurityPage() {
     {profile.data && !mfaEnabled && recoveryCodes.length === 0 && <MfaSetup onEnabled={onEnabled} />}
 
     <h2 className="text-lg font-semibold">API tokens</h2>
+    {userId && <CreateTokenForm userId={userId} />}
     {tokens.isError && <p role="alert">Unable to load tokens.</p>}
     {tokens.data?.length === 0 && <p>No API tokens.</p>}
     {tokens.data?.map(t => <div key={t.id} className="flex justify-between border rounded p-3">
-      <span>{t.name}{t.isRevoked ? ' — revoked' : ''}</span>
+      <span>{t.name}{t.isRevoked ? ' — revoked' : t.expiresAt && ` — ${new Date(t.expiresAt) < new Date() ? 'expired' : 'expires'} ${new Date(t.expiresAt).toLocaleDateString()}`}</span>
       {!t.isRevoked && <button disabled={busy} onClick={() => revoke(t.id)}>Revoke</button>}
     </div>)}
   </main>

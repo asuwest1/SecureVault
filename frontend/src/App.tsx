@@ -14,6 +14,9 @@ import { AccountSecurityPage } from '@/pages/AccountSecurityPage'
 import { ChangePasswordPage } from '@/pages/ChangePasswordPage'
 import { EnrollMfaPage } from '@/pages/EnrollMfaPage'
 import { SignInSettingsPage } from '@/pages/SignInSettingsPage'
+import { FoldersPage } from '@/pages/FoldersPage'
+import { RolesPage } from '@/pages/RolesPage'
+import { TrashPage } from '@/pages/TrashPage'
 import { NewUserPage } from '@/pages/NewUserPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 
@@ -69,6 +72,9 @@ export default function App() {
 
       <Route path="/secrets/new" element={<RequireAuth><SecretFormPage key="new" /></RequireAuth>} />
       <Route path="/secrets/:id/edit" element={<RequireAuth><SecretFormPage /></RequireAuth>} />
+      <Route path="/trash" element={<RequireAuth><TrashPage /></RequireAuth>} />
+      <Route path="/admin/folders" element={<RequireAuth><RequireSuperAdmin><FoldersPage /></RequireSuperAdmin></RequireAuth>} />
+      <Route path="/admin/roles" element={<RequireAuth><RequireSuperAdmin><RolesPage /></RequireSuperAdmin></RequireAuth>} />
       <Route path="/account/security" element={<RequireAuth><AccountSecurityPage /></RequireAuth>} />
       <Route path="/admin/users/new" element={<RequireAuth><RequireSuperAdmin><NewUserPage /></RequireSuperAdmin></RequireAuth>} />
       <Route path="/secrets/:id" element={
