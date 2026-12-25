@@ -8,6 +8,7 @@ namespace SecureVault.Infrastructure.Services;
 /// <summary>
 /// Resolves ACL permissions per TechSpec §7.1.
 /// Resolution order: Super Admin → Secret ACL → Folder hierarchy → DENY
+/// Any ACL entry on a secret, for any role, stops folder permissions applying to it.
 /// Never caches — ACL changes take effect immediately.
 /// SQL Server-flavored raw SQL: recursive CTE without the WITH RECURSIVE keyword,
 /// role lists expanded inline as parameterised IN (...) clauses.
@@ -26,6 +27,7 @@ public class PermissionService : IPermissionService
         IEnumerable<Guid> roleIds,
         bool isSuperAdmin,
         Guid secretId,
+        bool includeDeleted = false,
         CancellationToken cancellationToken = default)
     {
         // 1. Super admin shortcut
@@ -36,16 +38,18 @@ public class PermissionService : IPermissionService
 
         await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
 
-        // 2. Check secret-level ACL for any of the user's roles
+        // 2. A secret with any ACL entry is restricted to the roles listed there
         var secretAcl = await db.SecretAcls
             .AsNoTracking()
-            .Where(a => a.SecretId == secretId && roleIdList.Contains(a.RoleId))
+            .Where(a => a.SecretId == secretId)
             .ToListAsync(cancellationToken);
 
         if (secretAcl.Count > 0)
         {
             // Additive across roles
-            var combined = secretAcl.Aggregate(SecretPermission.None, (acc, a) => acc | a.Permissions);
+            var combined = secretAcl
+                .Where(a => roleIdList.Contains(a.RoleId))
+                .Aggregate(SecretPermission.None, (acc, a) => acc | a.Permissions);
             return combined == SecretPermission.None ? null : combined;
         }
 
@@ -53,8 +57,9 @@ public class PermissionService : IPermissionService
         if (!db.Database.IsRelational())
         {
             var folderId = await db.Secrets
+                .IgnoreQueryFilters()
                 .AsNoTracking()
-                .Where(s => s.Id == secretId && s.DeletedAt == null)
+                .Where(s => s.Id == secretId && (includeDeleted || s.DeletedAt == null))
                 .Select(s => s.FolderId)
                 .SingleOrDefaultAsync(cancellationToken);
 
@@ -78,12 +83,13 @@ public class PermissionService : IPermissionService
 
         // {0} = secretId, {1..N} = role ids
         var roleInClause = BuildRoleInClause(roleIdList.Count, startIndex: 1);
+        var deletedFilter = includeDeleted ? "" : "AND s.deleted_at IS NULL";
         var sql = $@"
             WITH folder_path AS (
                 SELECT f.id, f.parent_folder_id
                 FROM folders f
                 JOIN secrets s ON s.folder_id = f.id
-                WHERE s.id = {{0}} AND s.deleted_at IS NULL
+                WHERE s.id = {{0}} {deletedFilter}
                 UNION ALL
                 SELECT f.id, f.parent_folder_id
                 FROM folders f
@@ -201,6 +207,8 @@ public class PermissionService : IPermissionService
         Guid userId,
         IEnumerable<Guid> roleIds,
         bool isSuperAdmin,
+        SecretPermission required = SecretPermission.View,
+        bool deleted = false,
         CancellationToken cancellationToken = default)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
@@ -208,8 +216,9 @@ public class PermissionService : IPermissionService
         if (isSuperAdmin)
         {
             return await db.Secrets
+                .IgnoreQueryFilters()
                 .AsNoTracking()
-                .Where(s => s.DeletedAt == null)
+                .Where(s => (s.DeletedAt != null) == deleted)
                 .Select(s => s.Id)
                 .ToListAsync(cancellationToken);
         }
@@ -217,15 +226,18 @@ public class PermissionService : IPermissionService
         var roleIdList = roleIds.ToList();
         if (roleIdList.Count == 0) return Array.Empty<Guid>();
 
-        // Top-level CTE that walks DOWN from folders with read ACL to all descendants.
-        // A secret is accessible if its folder ∈ descendants OR a secret-level ACL grants read.
+        // Top-level CTE that walks DOWN from folders granting the permission to all descendants.
+        // A secret is accessible if a secret-level ACL grants the permission, or if it has no
+        // secret-level ACL at all and its folder ∈ descendants.
+        var mask = (int)required;
+        var deletedFilter = deleted ? "IS NOT NULL" : "IS NULL";
         var roleInClause = BuildRoleInClause(roleIdList.Count, startIndex: 0);
         var sql = $@"
             WITH acl_folders AS (
                 SELECT DISTINCT fa.folder_id AS id
                 FROM folder_acl fa
                 WHERE fa.role_id IN ({roleInClause})
-                AND (fa.permissions & 1) = 1
+                AND (fa.permissions & {mask}) = {mask}
             ),
             descendants AS (
                 SELECT id, CAST(id AS uniqueidentifier) AS root_id FROM folders WHERE id IN (SELECT id FROM acl_folders)
@@ -235,17 +247,17 @@ public class PermissionService : IPermissionService
             )
             SELECT DISTINCT s.id AS Value
             FROM secrets s
-            WHERE s.deleted_at IS NULL
+            WHERE s.deleted_at {deletedFilter}
             AND (
                 EXISTS (
                     SELECT 1 FROM secret_acl sa
                     WHERE sa.secret_id = s.id
                     AND sa.role_id IN ({roleInClause})
-                    AND (sa.permissions & 1) = 1
+                    AND (sa.permissions & {mask}) = {mask}
                 )
                 OR (s.folder_id IN (SELECT id FROM descendants)
                     AND NOT EXISTS (SELECT 1 FROM secret_acl override_acl
-                        WHERE override_acl.secret_id = s.id AND override_acl.role_id IN ({roleInClause})))
+                        WHERE override_acl.secret_id = s.id))
             )
         ";
 

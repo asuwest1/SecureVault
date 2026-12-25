@@ -278,3 +278,19 @@ when deploying; do not bypass the audit requirement to resolve an outage.
 Rollback requires restoring a matching application/database backup while all
 instances are stopped. Do not downgrade to code that accepts MFA challenges as
 access tokens. Prefer fixing forward after the new migration.
+
+## Strict secret permissions (December 2026)
+
+A permission set on a secret now restricts it to the roles listed there. Earlier versions
+left other roles with the access they had through the folder, so some users may lose access.
+
+**Before** deploying, list who is affected. The script only reads:
+
+```powershell
+sqlcmd -S localhost -d securevault -E -W -s "," -i scripts\report-secret-acl-impact.sql -o impact.csv
+```
+
+No rows means nobody is affected. To keep someone's access, add one of their roles to the
+secret first. No database migration is needed for this change.
+
+Viewing version history now needs Change permission; it previously needed only View.

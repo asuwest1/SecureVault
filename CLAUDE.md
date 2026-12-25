@@ -175,7 +175,7 @@ dotnet ef migrations add <Name> --output-dir Data/Migrations \
 
 **`security-scan.yml`** — Weekly (Mondays 02:00 UTC):
 - CodeQL SAST (C# + JavaScript)
-- Dependency review (fails on HIGH severity)
+- Dependency audit: npm and NuGet (fails on HIGH severity)
 
 ---
 

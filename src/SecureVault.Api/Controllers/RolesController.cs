@@ -1,3 +1,4 @@
+using System.Data;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -93,23 +94,84 @@ public class RolesController : ControllerBase
         return Ok(new RoleResponse(role.Id, role.Name, role.Description, 0, role.CreatedAt));
     }
 
+    /// <summary>Users, secrets and folders that deleting this role would affect.</summary>
+    [HttpGet("{id:guid}/impact")]
+    [Authorize(Policy = "SuperAdmin")]
+    public async Task<IActionResult> GetImpact(Guid id, CancellationToken ct)
+    {
+        if (!await _db.Roles.AnyAsync(r => r.Id == id, ct)) return NotFound();
+
+        var users = await _db.UserRoles.AsNoTracking()
+            .Where(ur => ur.RoleId == id)
+            .OrderBy(ur => ur.User.Username)
+            .Select(ur => new RoleImpactUser(ur.UserId, ur.User.Username))
+            .ToListAsync(ct);
+        // Includes secrets in the trash: they can be restored
+        var secrets = await _db.Secrets.IgnoreQueryFilters().AsNoTracking()
+            .Where(s => s.SecretAcls.Any(a => a.RoleId == id))
+            .OrderBy(s => s.Name)
+            .Select(s => new RoleImpactSecret(
+                s.Id, s.Name, s.DeletedAt != null, s.SecretAcls.All(a => a.RoleId == id)))
+            .ToListAsync(ct);
+        var folderCount = await _db.FolderAcls.CountAsync(a => a.RoleId == id, ct);
+
+        return Ok(new RoleImpactResponse(users, secrets, folderCount, !secrets.Any(s => s.OnlyRole)));
+    }
+
+    /// <summary>
+    /// Deletes a role and its ACL entries. Refused while any secret is restricted to this role
+    /// alone: dropping that last entry would open the secret to everyone with folder access.
+    /// </summary>
     [HttpDelete("{id:guid}")]
     [Authorize(Policy = "SuperAdmin")]
     public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
     {
+        await using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var role = await _db.Roles.FindAsync([id], ct);
         if (role == null) return NotFound();
 
+        var blocking = await _db.SecretAcls.CountAsync(a => a.RoleId == id &&
+            !_db.SecretAcls.Any(other => other.SecretId == a.SecretId && other.RoleId != id), ct);
+        if (blocking > 0)
+            return Conflict(new { error = $"{blocking} secret(s) are restricted to this role only. " +
+                "Change their permissions before deleting the role." });
+
+        await _db.SecretAcls.Where(a => a.RoleId == id).ExecuteDeleteAsync(ct);
+        await _db.FolderAcls.Where(a => a.RoleId == id).ExecuteDeleteAsync(ct);
         _db.Roles.Remove(role);
 
         await _audit.LogAsync(AuditAction.RoleDeleted,
             Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!),
             User.FindFirstValue(ClaimTypes.Name), "Role", id,
             HttpContext.Connection.RemoteIpAddress?.ToString());
+        await transaction.CommitAsync(ct);
 
         return NoContent();
     }
 
+    /// <summary>
+    /// Removes this role from a secret's ACL. Removing the last entry lifts the restriction,
+    /// so folder permissions apply to the secret again.
+    /// </summary>
+    [HttpDelete("{id:guid}/secret-acl/{secretId:guid}")]
+    [Authorize(Policy = "SuperAdmin")]
+    public async Task<IActionResult> RemoveSecretAcl(Guid id, Guid secretId, CancellationToken ct)
+    {
+        var entry = await _db.SecretAcls.FindAsync([secretId, id], ct);
+        if (entry == null) return NotFound();
+
+        _db.SecretAcls.Remove(entry);
+        await _audit.LogAsync(AuditAction.AclUpdated,
+            Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!), User.FindFirstValue(ClaimTypes.Name),
+            "Secret", secretId, HttpContext.Connection.RemoteIpAddress?.ToString(),
+            new Dictionary<string, object?> { ["role_id"] = id, ["removed"] = true }, ct);
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Grants a role permissions on one secret. The first entry restricts the secret:
+    /// roles without an entry lose any access they had through its folder.
+    /// </summary>
     [HttpPut("{id:guid}/secret-acl")]
     [Authorize(Policy = "SuperAdmin")]
     public async Task<IActionResult> SetSecretAcl(

@@ -15,6 +15,9 @@ public class RequireSecretPermissionAttribute : Attribute, IAsyncAuthorizationFi
 {
     private readonly SecretPermission _required;
 
+    /// <summary>Also resolve permissions on soft-deleted secrets. Off by default.</summary>
+    public bool IncludeDeleted { get; set; }
+
     public RequireSecretPermissionAttribute(SecretPermission required)
     {
         _required = required;
@@ -43,7 +46,7 @@ public class RequireSecretPermissionAttribute : Attribute, IAsyncAuthorizationFi
 
         var permissionService = context.HttpContext.RequestServices.GetRequiredService<IPermissionService>();
         var permission = await permissionService.GetSecretPermissionAsync(
-            userId, roleIds, isSuperAdmin, secretId);
+            userId, roleIds, isSuperAdmin, secretId, IncludeDeleted, context.HttpContext.RequestAborted);
 
         // Return 404 for no permission — prevents information disclosure about secret existence
         if (permission == null || !permission.Value.HasFlag(_required))

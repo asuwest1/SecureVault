@@ -6,6 +6,8 @@ public interface IPermissionService
 {
     /// <summary>
     /// Resolves effective permissions for a user on a specific secret.
+    /// Once a secret has any ACL entry, only roles listed there have access;
+    /// folder permissions no longer apply to it.
     /// Returns null if no ACL exists (DENY by default).
     /// Always returns Full for super admins.
     /// </summary>
@@ -14,6 +16,7 @@ public interface IPermissionService
         IEnumerable<Guid> roleIds,
         bool isSuperAdmin,
         Guid secretId,
+        bool includeDeleted = false,
         CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -28,13 +31,16 @@ public interface IPermissionService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Returns IDs of all secrets the user has at least View permission on.
-    /// Used for search scoping.
+    /// Returns IDs of all secrets the user has the required permission on:
+    /// active ones, or only soft-deleted ones when <paramref name="deleted"/> is set.
+    /// Used for search and trash scoping.
     /// </summary>
     Task<IReadOnlyList<Guid>> GetAccessibleSecretIdsAsync(
         Guid userId,
         IEnumerable<Guid> roleIds,
         bool isSuperAdmin,
+        SecretPermission required = SecretPermission.View,
+        bool deleted = false,
         CancellationToken cancellationToken = default);
 
     /// <summary>

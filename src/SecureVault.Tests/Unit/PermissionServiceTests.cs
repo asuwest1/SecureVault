@@ -93,6 +93,22 @@ public class PermissionServiceTests : IAsyncDisposable
         result.Should().NotHaveFlag(SecretPermission.Delete);
     }
 
+    [Theory]
+    [InlineData(false, SecretPermission.View)]
+    [InlineData(true, null)]
+    public async Task SecretAclForAnotherRole_CutsOffFolderAccess(bool restricted, SecretPermission? expected)
+    {
+        await SeedBaseDataAsync();
+        _db.FolderAcls.Add(new FolderAcl { FolderId = _folderId, RoleId = _roleId1, Permissions = SecretPermission.View });
+        if (restricted)
+            _db.SecretAcls.Add(new SecretAcl { SecretId = _secretId, RoleId = _roleId2, Permissions = SecretPermission.Full });
+        await _db.SaveChangesAsync();
+
+        var result = await _sut.GetSecretPermissionAsync(_userId, [_roleId1], isSuperAdmin: false, _secretId);
+
+        result.Should().Be(expected);
+    }
+
     [Fact]
     public async Task NoAclAtAnyLevel_ReturnsDeny()
     {
