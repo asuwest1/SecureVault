@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 
 namespace SecureVault.Core.Security;
 
-/// <summary>Password rules for local accounts (PRD SR-PWD-02).</summary>
+/// <summary>Password rules for local accounts (PRD SR-PWD-02 and SR-PWD-03).</summary>
 public static class PasswordPolicy
 {
     public const int MinLength = 12;
@@ -20,6 +20,7 @@ public static class PasswordPolicy
         if (!password.Any(char.IsLower)) return "Password must contain at least one lowercase letter.";
         if (!password.Any(char.IsDigit)) return "Password must contain at least one digit.";
         if (password.All(char.IsLetterOrDigit)) return "Password must contain at least one special character.";
+        if (BreachedPasswords.Contains(password)) return "This password is in lists of leaked passwords. Choose a different one.";
         return null;
     }
 

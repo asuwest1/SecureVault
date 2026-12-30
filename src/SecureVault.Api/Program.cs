@@ -182,14 +182,15 @@ builder.Services.AddInMemoryRateLimiting();
 builder.Services.AddSingleton<IRateLimitConfiguration, RateLimitConfiguration>();
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CORS — restrictive; only configured origins
+// CORS — restrictive; only configured origins. Production needs none: the web client
+// comes from the same address as the API.
 // ─────────────────────────────────────────────────────────────────────────────
 builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
     {
         var origins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
-            ?? ["http://localhost:5173"];
+            ?? [];
         policy.WithOrigins(origins)
               .AllowCredentials()
               .AllowAnyHeader()
@@ -225,8 +226,9 @@ builder.WebHost.ConfigureKestrel(options =>
 
 var app = builder.Build();
 
-// Report missing directory settings at startup, not at the first sign-in
+// Report wrong directory and syslog settings at startup, not at the first sign-in
 if (useDirectory) app.Services.GetRequiredService<ILdapService>();
+app.Services.GetRequiredService<SyslogForwarder>();
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Middleware pipeline — exact order per TechSpec §7.2:

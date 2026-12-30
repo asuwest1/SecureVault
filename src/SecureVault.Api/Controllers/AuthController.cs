@@ -20,6 +20,12 @@ public class AuthController : ControllerBase
     private const int LockoutThreshold = 5;
     private static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
 
+    // Matches no password. Checked where there is no hash, so that the answer takes as long.
+    // Salt must be 22 base64 chars (= 16 bytes); hash must be 43 base64 chars (= 32 bytes)
+    // so the PHC string is syntactically valid and Argon2 runs the full computation.
+    private const string DummyHash =
+        "$argon2id$v=19$m=65536,t=3,p=4$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
     private readonly AppDbContext _db;
     private readonly IEncryptionService _encryption;
     private readonly TokenService _tokens;
@@ -67,7 +73,8 @@ public class AuthController : ControllerBase
         if (user == null && ldap != null)
         {
             var entry = await ldap.AuthenticateAsync(request.Username, request.Password, ct);
-            if (entry != null) user = await _directoryAccounts.SignInAsync(entry, ip, ct);
+            if (entry == null) await AuditUnknownUserAsync(ip, ct);
+            else user = await _directoryAccounts.SignInAsync(entry, ip, ct);
             return user == null
                 ? Unauthorized(new { error = failureMessage })
                 : await CompleteLoginAsync(user, ip, ct);
@@ -75,17 +82,15 @@ public class AuthController : ControllerBase
 
         if (user == null)
         {
-            // Perform a dummy password verification to maintain constant time.
-            // Salt must be 22 base64 chars (= 16 bytes); hash must be 43 base64 chars (= 32 bytes)
-            // so the PHC string is syntactically valid and Argon2 runs the full computation.
-            _encryption.VerifyPassword(request.Password, "$argon2id$v=19$m=65536,t=3,p=4$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+            _encryption.VerifyPassword(request.Password, DummyHash);
+            await AuditUnknownUserAsync(ip, ct);
             return Unauthorized(new { error = failureMessage });
         }
 
         // Check active status — same message as wrong password
         if (!user.IsActive)
         {
-            _encryption.VerifyPassword(request.Password, user.PasswordHash ?? "invalid");
+            _encryption.VerifyPassword(request.Password, user.PasswordHash ?? DummyHash);
             await _audit.LogAsync(AuditAction.AuthLoginFailed, user.Id, user.Username, ipAddress: ip);
             return Unauthorized(new { error = failureMessage });
         }
@@ -93,7 +98,7 @@ public class AuthController : ControllerBase
         // Check lockout — do NOT reveal lockout in response
         if (user.LockedUntil.HasValue && user.LockedUntil > DateTimeOffset.UtcNow)
         {
-            _encryption.VerifyPassword(request.Password, user.PasswordHash ?? "invalid");
+            _encryption.VerifyPassword(request.Password, user.PasswordHash ?? DummyHash);
             await _audit.LogAsync(AuditAction.AuthLoginFailed, user.Id, user.Username, ipAddress: ip);
             return Unauthorized(new { error = failureMessage });
         }
@@ -414,6 +419,8 @@ public class AuthController : ControllerBase
     private async Task HandleFailedAttemptAsync(
         Core.Entities.User user, string? ip, CancellationToken ct)
     {
+        // The audit entry saves these too: a second save would make real usernames answer slower
+        user.UpdatedAt = DateTimeOffset.UtcNow;
         user.FailedAttempts++;
         if (user.FailedAttempts >= LockoutThreshold)
         {
@@ -424,10 +431,15 @@ public class AuthController : ControllerBase
         {
             await _audit.LogAsync(AuditAction.AuthLoginFailed, user.Id, user.Username, ipAddress: ip);
         }
-
-        user.UpdatedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
     }
+
+    /// <summary>
+    /// Leaves out the name that was typed: people sometimes type their password there, and the
+    /// audit log cannot be edited.
+    /// </summary>
+    private Task AuditUnknownUserAsync(string? ip, CancellationToken ct) =>
+        _audit.LogAsync(AuditAction.AuthLoginFailed, ipAddress: ip,
+            detail: new Dictionary<string, object?> { ["reason"] = "unknown_username" }, cancellationToken: ct);
 
     private async Task<IActionResult> IssueTokensAsync(
         Core.Entities.User user, List<Guid> roleIds, string? ip, CancellationToken ct,

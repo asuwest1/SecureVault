@@ -52,7 +52,7 @@ After **5 consecutive failed login attempts** your account is locked for **15 mi
 
 ### Changing Your Password
 
-Open **Account security** from the vault sidebar and use **Change password**. New passwords need at least 12 characters, with upper and lower case letters, a digit and a special character. Your other sessions are signed out.
+Open **Account security** from the vault sidebar and use **Change password**. New passwords need at least 12 characters, with upper and lower case letters, a digit and a special character, and must not be in lists of leaked passwords. Your other sessions are signed out.
 
 If an administrator resets your password, sign in with the temporary one they give you. You must choose your own before you can do anything else.
 
@@ -377,7 +377,7 @@ Every significant action in SecureVault is recorded in an audit log, which nobod
 
 ### Events That Are Logged
 
-- Login attempts (successful and failed), lockouts
+- Login attempts (successful and failed), lockouts. For a username that does not exist, only the address it came from is recorded, in case someone typed their password there
 - MFA verification attempts, recovery code use and MFA resets
 - Password changes, password resets and account unlocks
 - Sign-in setting changes and access removed by the directory sync

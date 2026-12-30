@@ -755,7 +755,7 @@ export async function copyWithAutoClear(value: string, seconds = 30) {
 Content-Security-Policy:
   default-src 'self';
   script-src  'self';
-  style-src   'self' 'unsafe-inline';
+  style-src   'self';
   img-src     'self' data:;
   font-src    'self';
   connect-src 'self';
@@ -813,15 +813,16 @@ Content-Security-Policy:
 
 ### 10.2 Syslog Format
 
-When syslog forwarding is enabled (`Syslog:Enabled = true`):
+When syslog forwarding is enabled (`Syslog:Host` is set):
 
 ```
-<134>1 2026-02-15T14:32:01Z securevault - SECRET_VIEWED - [meta user="wsmith" secret_id="a1b2c3" ip="10.1.2.3"] Secret viewed
+<134>1 2026-02-15T14:32:01.0000000+00:00 - SecureVault - - - {"id":42,"hash":"9F…","action":"SecretViewed","actor":"wsmith",…}
 ```
 
 - Facility: Local0 (16); Severity: Informational (6) = PRI 134
-- Transport: TCP preferred; UDP fallback
-- TLS syslog (RFC 5425) supported when `Syslog:UseTls = true`
+- Transport: `Syslog:Protocol` = `tcp` (default) or `udp`. UDP cannot be encrypted and loses messages silently.
+- TLS when `Syslog:UseTls = true` (default). `Syslog:CaCertificateFile` names a private CA to trust instead of the server's own list.
+- Messages are sent in order and retried until the server is back. Up to 10,000 wait in memory; beyond that the oldest are dropped. That, and stopping the service during an outage, is logged as an error with the number of entries lost. The database keeps them all.
 
 ---
 
@@ -871,10 +872,11 @@ When syslog forwarding is enabled (`Syslog:Enabled = true`):
     "SecretViewPerMinutePerUser": 60
   },
   "Syslog": {
-    "Enabled": false,
-    "Server": "",
-    "Port": 514,
-    "UseTls": false
+    "Host": "",
+    "Port": 6514,
+    "Protocol": "tcp",
+    "UseTls": true,
+    "CaCertificateFile": ""
   },
   "Backup": {
     "Enabled": true,
@@ -997,7 +999,7 @@ server {
     add_header X-Frame-Options            DENY always;
     add_header X-Content-Type-Options     nosniff always;
     add_header Referrer-Policy            strict-origin-when-cross-origin always;
-    add_header Content-Security-Policy    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none';" always;
+    add_header Content-Security-Policy    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none';" always;
 
     client_max_body_size 10m;
 
