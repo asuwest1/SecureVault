@@ -147,7 +147,9 @@ there is no log, look in the Windows Application event log.
 than `Logging__AuditRetentionDays` (at least 365). If the check fails, nothing is removed and the
 service log has a line marked `FTL`. Send the audit log to a syslog server as well (`Syslog__Host`):
 each entry carries its hash, which is the only way to notice the whole database being put back to an
-earlier state.
+earlier state. While the syslog server is down, up to 10,000 entries wait and are sent when it is back.
+If any are lost, because more were waiting or the service was stopped, the service log says how many;
+export those from **Admin → Audit Log**.
 
 **API tokens** last at most `Auth__ApiTokenMaxDays` (365).
 
@@ -198,18 +200,21 @@ Keep at least one local Super Admin for when AD is unavailable.
 `backup.ps1` and `restore.ps1` only work with SQL Server on the same computer. With a separate one, use
 SQL Server's own backups, and back up `securevault-mek.bin` separately: the two are useless apart.
 
+SQL Server needs a certificate that the SecureVault server trusts and that names `dbserver`. The
+installer leaves `TrustServerCertificate=True` out for another computer, so without one the service
+cannot connect. Adding it back would let anyone who can intercept that traffic pose as the database.
+
 The service's Windows account only exists on its own server, so use a SQL login:
 
 1. Run `install-windows-service.ps1` with `-HostName` and `-SqlServer dbserver`.
 2. In `securevault.env`, replace `Integrated Security=True` with
-   `User Id=securevault_app;Password=...`. If SQL Server has a trusted certificate, also remove
-   `TrustServerCertificate=True`. **Any user who can sign in to the SecureVault server can read this
+   `User Id=securevault_app;Password=...`. **Any user who can sign in to the SecureVault server can read this
    password** from the service's settings.
 3. Create the database, then the login, as a SQL Server administrator:
 
    ```powershell
-   .\securevault-admin.ps1 migrate -AdminConnection 'Server=dbserver;Database=securevault;Integrated Security=True;Encrypt=True;TrustServerCertificate=True'
-   sqlcmd -S dbserver -E -C -b -i db-setup.sql -v DbName=securevault AppLogin=securevault_app AppPassword=...
+   .\securevault-admin.ps1 migrate -AdminConnection 'Server=dbserver;Database=securevault;Integrated Security=True;Encrypt=True'
+   sqlcmd -S dbserver -E -N -b -i db-setup.sql -v DbName=securevault AppLogin=securevault_app AppPassword=...
    ```
 
 4. Run `install-windows-service.ps1` again, and start the service.

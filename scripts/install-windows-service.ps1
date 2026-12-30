@@ -15,7 +15,8 @@
     The name people will use, for example vault.example.com. Needed the first time.
 
 .PARAMETER SqlServer
-    The SQL Server to use when creating the settings file.
+    The SQL Server to use when creating the settings file. On another computer, it needs a
+    certificate that this server trusts.
 #>
 [CmdletBinding()]
 param(
@@ -50,11 +51,17 @@ Invoke-Checked icacls.exe @($DataDir, '/inheritance:r', '/grant:r', 'BUILTIN\Adm
 
 if (-not (Test-Path -LiteralPath $envFile)) {
     if (-not $HostName) { throw 'Give -HostName the first time, for example -HostName vault.example.com' }
-    (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'securevault.env.example') -Raw).
+    $settings = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'securevault.env.example') -Raw).
         Replace('vault.example.com', $HostName).
         Replace('Server=localhost;', "Server=$SqlServer;").
-        Replace('SECUREVAULT_DB_SERVER=localhost', "SECUREVAULT_DB_SERVER=$SqlServer") |
-        Set-Content -LiteralPath $envFile -NoNewline
+        Replace('SECUREVAULT_DB_SERVER=localhost', "SECUREVAULT_DB_SERVER=$SqlServer")
+    # Without its instance name or port
+    $sqlHost = $SqlServer -replace '^tcp:' -replace '[\\,].*$'
+    if ($sqlHost -notin 'localhost', '.', '(local)', '127.0.0.1', '::1', $env:COMPUTERNAME) {
+        # Across a network, encryption without checking the certificate would not stop an impostor
+        $settings = $settings.Replace('TrustServerCertificate=True;', '')
+    }
+    Set-Content -LiteralPath $envFile -Value $settings -NoNewline
     Write-Host "Created $envFile"
 }
 

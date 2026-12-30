@@ -171,6 +171,33 @@ public class AuthFlowTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Login_UnknownUsername_IsAudited_WithoutTheName()
+    {
+        await InitializeTestUserAsync();
+        (await Client.PostAsJsonAsync("/api/v1/auth/login", new { Username = "Oops-my-password-1", Password = "x" }))
+            .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        using var scope = _factory!.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var entry = await db.AuditLogs.SingleAsync(a => a.Action == Core.Enums.AuditAction.AuthLoginFailed);
+        entry.ActorUserId.Should().BeNull();
+        entry.ActorUsername.Should().BeNull();
+        entry.Detail!["reason"]!.ToString().Should().Be("unknown_username");
+        entry.Detail.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task Login_FailedAttempts_AreCounted()
+    {
+        await InitializeTestUserAsync();
+        await Client.PostAsJsonAsync("/api/v1/auth/login", new { Username = "logouttest", Password = "wrong" });
+
+        using var scope = _factory!.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        (await db.Users.SingleAsync(u => u.Username == "logouttest")).FailedAttempts.Should().Be(1);
+    }
+
+    [Fact]
     public async Task Login_FiveFailedAttempts_LocksAccount()
     {
         // Initialize first

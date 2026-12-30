@@ -143,6 +143,8 @@ dotnet ef migrations add <Name> --output-dir Data/Migrations \
 - **Secret notes:** Encrypted with their own DEK (`notes_enc`, `notes_dek_enc`). Always go through `SecretNotes`.
 - **Audit chain:** Never add to `AuditLogs` directly; use `IAuditService`, or `AuditChain` where there is no request. Each entry is hashed together with the one before it, so an entry added any other way reads as tampering. In a transaction, write the audit entry last: it takes a vault-wide lock.
 - **API token scopes:** Enforced in `ApiTokenAuthMiddleware` by path and method. Read and ReadWrite tokens only reach `/secrets` and `/folders`, so new endpoints are closed to them by default.
+- **Leaked passwords:** `PasswordPolicy` refuses the ones in `breached-passwords.txt`, an embedded list of hashes made by `scripts/update-breached-passwords.ps1`. No request leaves the server.
+- **CSP:** `style-src 'self'`, so no `<style>` elements or `style` attributes in HTML. React's `style` prop is fine. Radix dialogs, selects and similar add `<style>` elements and would break.
 - **Anything wrapped by the MEK** must also be re-wrapped in `MasterKeyRotation`.
 - **Recursive ACL CTE:** SQL Server doesn't support the `WITH RECURSIVE` keyword. `PermissionService` uses the standard T-SQL recursive CTE form and inlines role-id parameters as `IN (@p1, @p2, ...)` since EF Core's `SqlQueryRaw` cannot expand collections.
 

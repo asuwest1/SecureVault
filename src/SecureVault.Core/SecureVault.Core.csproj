@@ -9,4 +9,8 @@
     <AnalysisLevel>latest</AnalysisLevel>
   </PropertyGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Security/breached-passwords.txt" LogicalName="breached-passwords.txt" />
+  </ItemGroup>
+
 </Project>

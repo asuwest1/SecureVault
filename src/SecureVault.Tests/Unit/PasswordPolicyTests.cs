@@ -30,4 +30,11 @@ public class PasswordPolicyTests
         var passwords = Enumerable.Range(0, 50).Select(_ => PasswordPolicy.GenerateTemporary()).ToList();
         passwords.Should().OnlyHaveUniqueItems().And.OnlyContain(p => p.Length == 16 && PasswordPolicy.Validate(p) == null);
     }
+
+    [Theory]
+    [InlineData("Password123!")]
+    [InlineData("P@ssw0rd1234")]
+    [InlineData("pASSword@123")]  // Capitals elsewhere do not help
+    public void LeakedPasswords_AreRefused(string password) =>
+        PasswordPolicy.Validate(password).Should().Contain("leaked");
 }
