@@ -112,7 +112,7 @@ test('moves a deleted secret to the trash, and restores it', async ({ page, vaul
   const row = page.getByRole('listitem').filter({ hasText: secret.name })
   await row.getByRole('button', { name: 'Restore' }).click()
   await expect(row).toBeHidden()
-  await page.getByRole('link', { name: '← Vault' }).click()
+  await openPage(page, 'Vault')
   await page.getByPlaceholder('Search secrets...').fill(secret.name)
   await expect(card).toBeVisible()
 })

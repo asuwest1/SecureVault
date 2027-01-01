@@ -11,11 +11,11 @@ export function SecretAccess({ secretId }: { secretId: string }) {
   const { save, busy, error } = useSave('secret-acl')
   const entries = acl.data ?? []
 
-  return <section className="mt-6 space-y-2">
-    <h2 className="text-lg font-semibold">Access</h2>
+  return <section className="space-y-3 pt-4">
+    <h2 className="heading">Access</h2>
     <ErrorBanner message={error} />
-    {(acl.isError || roles.isError) && <p role="alert">Unable to load access.</p>}
-    {acl.data && <p className="text-sm text-muted-foreground">{entries.length === 0
+    <ErrorBanner message={acl.isError || roles.isError ? 'Unable to load access.' : ''} />
+    {acl.data && <p className="hint">{entries.length === 0
       ? 'Follows the folder’s permissions. Adding a role restricts this secret to the roles listed here.'
       : 'Restricted to these roles. Folder permissions don’t apply. Super Admins always have access.'}</p>}
     {acl.data && roles.data && <PermissionEditor entries={entries} roles={roles.data} names={['View', 'Change', 'Delete']} busy={busy}

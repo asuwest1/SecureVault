@@ -10,13 +10,13 @@ export function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () =
     URL.revokeObjectURL(url)
   }
 
-  return <section className="space-y-3 border border-border rounded p-4" aria-label="Recovery codes">
+  return <section className="panel space-y-4 p-5" aria-label="Recovery codes">
     <h3 className="font-semibold">Save your recovery codes</h3>
-    <p>Use one of these to sign in if you lose your authenticator. Each works once, and they won't be shown again.</p>
-    <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1 font-mono text-sm">{codes.map(code => <li key={code}>{code}</li>)}</ul>
+    <p className="hint">Use one of these to sign in if you lose your authenticator. Each works once, and they won't be shown again.</p>
+    <ul className="code grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-x-4 gap-y-1.5">{codes.map(code => <li key={code}>{code}</li>)}</ul>
     <div className="flex gap-2">
-      <button onClick={download} className="border rounded p-2">Download</button>
-      <button onClick={onDone} className="border rounded p-2">I've saved them</button>
+      <button onClick={download} className="btn">Download</button>
+      <button onClick={onDone} className="btn btn-primary">I've saved them</button>
     </div>
   </section>
 }

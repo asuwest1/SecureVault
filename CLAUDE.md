@@ -126,6 +126,7 @@ dotnet ef migrations add <Name> --output-dir Data/Migrations \
 ### Frontend (TypeScript)
 - Strict mode enabled; zero ESLint/TypeScript warnings allowed
 - State management via Zustand stores
+- Dark mode only. Use the shared classes in `src/index.css` (`btn`, `field`, `panel`, `rows`, ...) and wrap signed-in pages in `Page`
 - Lock files (`package-lock.json`) must be committed
 
 ### Security Requirements

@@ -1,9 +1,10 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiRequest, authApi, errorMessage, type ApiTokenScope } from '@/api'
 import { CreateTokenForm } from '@/components/CreateTokenForm'
 import { ChangePasswordForm } from '@/components/ChangePasswordForm'
+import { ErrorBanner } from '@/components/ErrorBanner'
+import { Page } from '@/components/Page'
 import { MfaSetup } from '@/components/MfaSetup'
 import { RecoveryCodes } from '@/components/RecoveryCodes'
 import { useAuthStore } from '@/stores/authStore'
@@ -47,34 +48,41 @@ export function AccountSecurityPage() {
 
   const codeReady = /^\d{6}$/.test(code)
 
-  return <main className="max-w-xl mx-auto p-6 space-y-4">
-    <Link to="/">← Vault</Link><h1 className="text-2xl">Account security</h1>
-    {message && <p role="status">{message}</p>}
+  return <Page title="Account security">
+    {message && <p role="status" className="notice">{message}</p>}
 
-    {profile.data && <>
-      <h2 className="text-lg font-semibold">Password</h2>
+    {profile.data && <Section title="Password">
       {profile.data.isLdapUser
-        ? <p>Your password is managed by your directory.</p>
+        ? <p className="text-sm">Your password is managed by your directory.</p>
         : <ChangePasswordForm onChanged={() => setMessage('Password changed. Other sessions have been signed out.')} />}
-    </>}
+    </Section>}
 
-    <h2 className="text-lg font-semibold">Authenticator app</h2>
-    {profile.isError && <p role="alert">Unable to load MFA status.</p>}
+    <Section title="Authenticator app">
+    <ErrorBanner message={profile.isError ? 'Unable to load MFA status.' : ''} />
     {recoveryCodes.length > 0 && <RecoveryCodes codes={recoveryCodes} onDone={() => { setRecoveryCodes([]); void cache.invalidateQueries({ queryKey: ['profile', userId] }) }} />}
-    {mfaEnabled && recoveryCodes.length === 0 && <div className="space-y-3">
+    {mfaEnabled && recoveryCodes.length === 0 && <div className="space-y-4 text-sm">
       <p>MFA is enabled.{remaining.data && ` ${remaining.data.remaining} recovery codes left.`}</p>
-      <label className="block">To get new recovery codes, enter the current code from your app<input value={code} onChange={e => setCode(e.target.value)} inputMode="numeric" maxLength={6} autoComplete="one-time-code" className="block border p-2" /></label>
-      <button disabled={busy || !codeReady} onClick={regenerate} className="border rounded p-2 disabled:opacity-50">Replace recovery codes</button>
+      <label className="label">To get new recovery codes, enter the current code from your app<input value={code} onChange={e => setCode(e.target.value)} inputMode="numeric" maxLength={6} autoComplete="one-time-code" className="field max-w-[12rem] text-center font-mono" /></label>
+      <button disabled={busy || !codeReady} onClick={regenerate} className="btn">Replace recovery codes</button>
     </div>}
     {profile.data && !mfaEnabled && recoveryCodes.length === 0 && <MfaSetup onEnabled={onEnabled} />}
+    </Section>
 
-    <h2 className="text-lg font-semibold">API tokens</h2>
+    <Section title="API tokens">
     {userId && <CreateTokenForm userId={userId} />}
-    {tokens.isError && <p role="alert">Unable to load tokens.</p>}
-    {tokens.data?.length === 0 && <p>No API tokens.</p>}
-    {tokens.data?.map(t => <div key={t.id} className="flex justify-between border rounded p-3">
+    <ErrorBanner message={tokens.isError ? 'Unable to load tokens.' : ''} />
+    {tokens.data?.length === 0 && <p className="hint">No API tokens.</p>}
+    {!!tokens.data?.length && <div className="rows">{tokens.data.map(t => <div key={t.id} className="flex items-center justify-between gap-3 px-4 py-3">
       <span>{t.name} ({scopes[t.scope]}){t.isRevoked ? ' — revoked' : ` — ${new Date(t.expiresAt) < new Date() ? 'expired' : 'expires'} ${new Date(t.expiresAt).toLocaleDateString()}`}</span>
-      {!t.isRevoked && <button disabled={busy} onClick={() => revoke(t.id)}>Revoke</button>}
-    </div>)}
-  </main>
+      {!t.isRevoked && <button disabled={busy} className="link link-danger" onClick={() => revoke(t.id)}>Revoke</button>}
+    </div>)}</div>}
+    </Section>
+  </Page>
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return <section className="space-y-4 border-t border-border pt-6 first:border-0 first:pt-0">
+    <h2 className="heading">{title}</h2>
+    {children}
+  </section>
 }

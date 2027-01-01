@@ -123,7 +123,7 @@ test('asks for a second factor, and takes each code once', async ({ page, vault 
   await openPage(page, 'Account security')
   const { secret, recoveryCodes } = await setUpMfa(page)
   await expect(page.getByText('MFA is enabled. 10 recovery codes left.')).toBeVisible()
-  await page.getByRole('link', { name: '← Vault' }).click()
+  await openPage(page, 'Vault')
 
   const signOutAndBackIn = async () => {
     await page.getByRole('button', { name: 'Sign Out' }).click()

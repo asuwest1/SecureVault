@@ -1,20 +1,19 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Search, Plus, LogOut, Shield, Users, FileText, KeyRound, Folder, Trash2, Upload, UserCog } from 'lucide-react'
+import { BadgeCheck, Braces, KeyRound, Plus, Search, StickyNote, Terminal, type LucideIcon } from 'lucide-react'
 import { secretsApi, foldersApi, type FolderNode } from '@/api'
 import { Pager } from '@/components/Pager'
-import { useAuth } from '@/hooks/useAuth'
 import { useDebounced } from '@/hooks/useDebounced'
 
 const pageSize = 50
+const typeIcons: Record<string, LucideIcon> = { Password: KeyRound, ApiKey: Braces, Certificate: BadgeCheck, SshKey: Terminal, Note: StickyNote }
 
 function withDepth(nodes: FolderNode[], depth = 0): { folder: FolderNode; depth: number }[] {
   return nodes.flatMap(folder => [{ folder, depth }, ...withDepth(folder.children, depth + 1)])
 }
 
 export function VaultPage() {
-  const { username, isSuperAdmin, logout } = useAuth()
   const [search, setSearch] = useState('')
   const settledSearch = useDebounced(search)
   const [selectedFolder, setSelectedFolder] = useState<string | undefined>()
@@ -37,148 +36,56 @@ export function VaultPage() {
     staleTime: 10_000,
   })
 
-  return (
-    <div className="min-h-screen bg-background flex">
-      {/* Sidebar */}
-      <aside className="w-64 border-r border-border bg-card flex flex-col">
-        <div className="p-4 border-b border-border">
-          <div className="flex items-center gap-2">
-            <Shield size={20} className="text-primary" />
-            <span className="font-semibold">SecureVault</span>
-          </div>
-          <p className="text-xs text-muted-foreground mt-1">Welcome, {username}</p>
-        </div>
+  const folderButton = (label: string, id?: string, depth = 0) =>
+    <button key={id ?? 'all'} onClick={() => selectFolder(id)} aria-current={selectedFolder === id}
+      style={{ paddingLeft: `${0.75 + depth}rem` }}
+      className={`block w-full truncate rounded-md py-1.5 pr-3 text-left text-sm transition-colors hover:bg-accent hover:text-foreground ${
+        selectedFolder === id ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground'}`}>
+      {label}
+    </button>
 
-        <nav className="flex-1 p-2 overflow-y-auto">
-          <div className="text-xs font-medium text-muted-foreground px-2 py-1 mb-1">FOLDERS</div>
-          <button
-            onClick={() => selectFolder()}
-            className={`w-full text-left px-2 py-1.5 rounded text-sm hover:bg-accent ${!selectedFolder ? 'bg-accent' : ''}`}
-          >
-            All Secrets
-          </button>
-          {withDepth(folders ?? []).map(({ folder, depth }) => (
-            <button
-              key={folder.id}
-              onClick={() => selectFolder(folder.id)}
-              style={{ paddingLeft: `${0.5 + depth}rem` }}
-              className={`w-full text-left pr-2 py-1.5 rounded text-sm hover:bg-accent ${
-                selectedFolder === folder.id ? 'bg-accent' : ''
-              }`}
-            >
-              {folder.name}
-            </button>
-          ))}
-        </nav>
-
-        {isSuperAdmin && (
-          <div className="p-2 border-t border-border space-y-1">
-            <div className="text-xs font-medium text-muted-foreground px-2 py-1">ADMIN</div>
-            <Link to="/admin/users"
-              className="flex items-center gap-2 px-2 py-1.5 rounded text-sm hover:bg-accent">
-              <Users size={14} /> Users
-            </Link>
-            <Link to="/admin/roles"
-              className="flex items-center gap-2 px-2 py-1.5 rounded text-sm hover:bg-accent">
-              <UserCog size={14} /> Roles
-            </Link>
-            <Link to="/admin/folders"
-              className="flex items-center gap-2 px-2 py-1.5 rounded text-sm hover:bg-accent">
-              <Folder size={14} /> Folders
-            </Link>
-            <Link to="/admin/import"
-              className="flex items-center gap-2 px-2 py-1.5 rounded text-sm hover:bg-accent">
-              <Upload size={14} /> Import
-            </Link>
-            <Link to="/audit"
-              className="flex items-center gap-2 px-2 py-1.5 rounded text-sm hover:bg-accent">
-              <FileText size={14} /> Audit Log
-            </Link>
-            <Link to="/admin/sign-in"
-              className="flex items-center gap-2 px-2 py-1.5 rounded text-sm hover:bg-accent">
-              <KeyRound size={14} /> Sign-in settings
-            </Link>
-          </div>
-        )}
-
-        <div className="p-2 border-t border-border">
-          <Link to="/trash" className="flex items-center gap-2 px-2 py-1.5 rounded text-sm hover:bg-accent">
-            <Trash2 size={14} /> Trash
-          </Link>
-          <Link to="/account/security" className="block p-2 text-sm">Account security</Link>
-          <button
-            onClick={() => logout()}
-            className="flex items-center gap-2 w-full px-2 py-1.5 rounded text-sm
-                       text-muted-foreground hover:text-foreground hover:bg-accent"
-          >
-            <LogOut size={14} /> Sign Out
-          </button>
-        </div>
-      </aside>
-
-      {/* Main content */}
-      <main className="flex-1 flex flex-col">
-        <header className="border-b border-border p-4 flex items-center gap-4">
-          <div className="relative flex-1 max-w-md">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <input
-              type="search"
-              placeholder="Search secrets..."
-              value={search}
-              onChange={(e) => { setSearch(e.target.value); setPage(1) }}
-              className="w-full pl-9 pr-3 py-2 border border-input rounded-md text-sm
-                         focus:outline-none focus:ring-2 focus:ring-ring"
-            />
-          </div>
-          <Link to="/secrets/new"
-            className="flex items-center gap-1.5 px-3 py-2 bg-primary text-primary-foreground
-                       rounded-md text-sm font-medium hover:bg-primary/90">
-            <Plus size={14} /> New Secret
-          </Link>
-        </header>
-
-        <div className="flex-1 p-4 overflow-y-auto">
-          {isLoading ? (
-            <div className="text-center text-muted-foreground py-8">Loading...</div>
-          ) : secrets?.items.length === 0 ? (
-            <div className="text-center text-muted-foreground py-8">
-              No secrets found.
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {secrets?.items.map((secret) => (
-                <Link
-                  key={secret.id}
-                  to={`/secrets/${secret.id}`}
-                  className="block p-4 rounded-lg border border-border hover:border-primary/50
-                             hover:bg-accent/50 transition-colors"
-                >
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <h3 className="font-medium text-sm">{secret.name}</h3>
-                      {secret.username && (
-                        <p className="text-xs text-muted-foreground mt-0.5">{secret.username}</p>
-                      )}
-                      {secret.url && (
-                        <p className="text-xs text-muted-foreground truncate max-w-xs">{secret.url}</p>
-                      )}
-                    </div>
-                    <div className="flex flex-col items-end gap-1">
-                      <span className="text-xs bg-secondary text-secondary-foreground px-2 py-0.5 rounded">
-                        {secret.type}
-                      </span>
-                      {secret.tags.map((tag) => (
-                        <span key={tag} className="text-xs text-muted-foreground">#{tag}</span>
-                      ))}
-                    </div>
-                  </div>
-                </Link>
-              ))}
-            </div>
-          )}
-          <Pager page={page} pageSize={pageSize} total={secrets?.totalCount ?? 0} onPage={setPage} />
-        </div>
-      </main>
+  return <main className="w-full max-w-7xl px-5 py-6 sm:px-8 sm:py-8">
+    <div className="mb-6 flex flex-wrap items-center gap-3">
+      <h1 className="mr-auto text-2xl font-bold tracking-tight">Vault</h1>
+      <div className="relative order-last w-full sm:order-none sm:w-80">
+        <Search size={16} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+        <input type="search" aria-label="Search secrets" placeholder="Search secrets..." value={search}
+          onChange={(e) => { setSearch(e.target.value); setPage(1) }} className="field field-inline pl-9" />
+      </div>
+      <Link to="/secrets/new" className="btn btn-primary"><Plus size={16} /> New Secret</Link>
     </div>
-  )
+
+    <div className="grid items-start gap-6 md:grid-cols-[13rem_minmax(0,1fr)] lg:gap-8">
+      <nav aria-label="Folders" className="max-h-48 space-y-0.5 overflow-y-auto md:max-h-none">
+        {folderButton('All Secrets')}
+        {withDepth(folders ?? []).map(({ folder, depth }) => folderButton(folder.name, folder.id, depth))}
+      </nav>
+
+      <div className="min-w-0 space-y-4">
+        {isLoading && <p className="hint">Loading...</p>}
+        {secrets?.items.length === 0 && <p className="panel p-10 text-center text-muted-foreground">No secrets found.</p>}
+        {!!secrets?.items.length && <div className="rows">
+          {secrets.items.map(secret => {
+            const Icon = typeIcons[secret.type] ?? KeyRound
+            return <Link key={secret.id} to={`/secrets/${secret.id}`}
+              className="flex items-center gap-4 px-4 py-3 transition-colors hover:bg-accent focus-visible:-outline-offset-2">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-muted text-primary"><Icon size={17} aria-hidden="true" /></span>
+              <div className="min-w-0 flex-1">
+                <h3 className="truncate font-semibold">{secret.name}</h3>
+                <span className="flex gap-x-4 text-muted-foreground">
+                  {secret.username && <span className="truncate">{secret.username}</span>}
+                  {secret.url && <span className="hidden truncate sm:inline">{secret.url}</span>}
+                </span>
+              </div>
+              <span className="hidden flex-wrap justify-end gap-1.5 lg:flex">
+                {secret.tags.map(tag => <span key={tag} className="chip">#{tag}</span>)}
+              </span>
+              <span className="w-20 shrink-0 text-right text-xs text-muted-foreground">{secret.type}</span>
+            </Link>
+          })}
+        </div>}
+        <Pager page={page} pageSize={pageSize} total={secrets?.totalCount ?? 0} onPage={setPage} />
+      </div>
+    </div>
+  </main>
 }

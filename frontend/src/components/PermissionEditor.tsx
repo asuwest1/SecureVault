@@ -18,33 +18,33 @@ export function PermissionEditor({ entries, roles, names, busy, onSet, onRemove 
   const selected = available.some(r => r.id === roleId) ? roleId : ''
 
   return <div className="space-y-3">
-    {entries.length > 0 && <div className="border border-border rounded overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead className="bg-muted"><tr>
-          <th className="p-2 text-left font-medium">Role</th>
-          {names.map(n => <th key={n} className="p-2 font-medium">{n}</th>)}
-          <th className="p-2"><span className="sr-only">Actions</span></th>
+    {entries.length > 0 && <div className="panel relative overflow-x-auto">
+      <table className="data-table">
+        <thead><tr>
+          <th>Role</th>
+          {names.map(n => <th key={n} className="text-center">{n}</th>)}
+          <th><span className="sr-only">Actions</span></th>
         </tr></thead>
-        <tbody className="divide-y divide-border">{entries.map(entry => {
+        <tbody>{entries.map(entry => {
           const mask = parsePermissions(entry.permissions)
           return <tr key={entry.roleId}>
-            <td className="p-2">{entry.roleName}</td>
-            {names.map(n => <td key={n} className="p-2 text-center">
+            <td className="font-medium">{entry.roleName}</td>
+            {names.map(n => <td key={n} className="text-center">
               <input type="checkbox" aria-label={`${entry.roleName}: ${n}`} disabled={busy}
                 checked={(mask & Permission[n]) !== 0} onChange={() => onSet(entry.roleId, mask ^ Permission[n])} />
             </td>)}
-            <td className="p-2 text-right"><button className="hover:underline" disabled={busy} onClick={() => onRemove(entry)}>Remove</button></td>
+            <td className="text-right"><button className="link" disabled={busy} onClick={() => onRemove(entry)}>Remove</button></td>
           </tr>
         })}</tbody>
       </table>
     </div>}
-    {roles.length === 0 && <p className="text-sm">No roles exist yet. Create one under Roles first.</p>}
+    {roles.length === 0 && <p className="hint">No roles exist yet. Create one under Roles first.</p>}
     {available.length > 0 && <div className="flex gap-2">
-      <select aria-label="Role to add" value={selected} onChange={e => setRoleId(e.target.value)} className="border border-input rounded p-2 bg-background text-sm">
+      <select aria-label="Role to add" value={selected} onChange={e => setRoleId(e.target.value)} className="field field-inline w-auto min-w-[11rem]">
         <option value="">Choose a role</option>
         {available.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
       </select>
-      <button disabled={busy || !selected} onClick={() => onSet(selected, Permission.View)} className="border rounded px-3 text-sm disabled:opacity-50">Add with View</button>
+      <button disabled={busy || !selected} onClick={() => onSet(selected, Permission.View)} className="btn">Add with View</button>
     </div>}
   </div>
 }

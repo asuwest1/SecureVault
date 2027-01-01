@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Eye, EyeOff, Clipboard, Check } from 'lucide-react'
 import { secretsApi } from '@/api'
+import { DialCountdown } from '@/components/Dial'
 import { copyWithAutoClear } from '@/utils/clipboard'
 
 const REVEAL_TIMEOUT_SECONDS = 30
@@ -93,20 +94,19 @@ export function RevealButton({ secretId, versionNumber, onError }: RevealButtonP
 
   if (value !== null) {
     return (
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <div className="relative flex items-center">
           {/* All user content rendered safely through React — no dangerouslySetInnerHTML */}
           <input
             type={isVisible ? 'text' : 'password'}
             value={value}
             readOnly
-            className="font-mono text-sm bg-muted px-3 py-1.5 rounded border border-border
-                       min-w-[200px] max-w-[400px] pr-10"
+            className="field field-inline w-64 pr-10 font-mono"
             aria-label="Secret value"
           />
           <button
             onClick={() => setIsVisible((v) => !v)}
-            className="absolute right-2 text-muted-foreground hover:text-foreground"
+            className="absolute right-2.5 rounded-sm text-muted-foreground hover:text-foreground"
             aria-label={isVisible ? 'Hide value' : 'Show value'}
           >
             {isVisible ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -115,17 +115,18 @@ export function RevealButton({ secretId, versionNumber, onError }: RevealButtonP
 
         <button
           onClick={handleCopy}
-          className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
+          className="btn btn-icon"
           aria-label="Copy to clipboard"
         >
-          {copied ? <Check size={16} className="text-green-500" /> : <Clipboard size={16} />}
+          {copied ? <Check size={16} className="text-success" /> : <Clipboard size={16} />}
         </button>
 
-        <div className="flex items-center gap-1 text-xs text-muted-foreground">
-          <span>Clears in {countdown}s</span>
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <DialCountdown seconds={countdown} total={REVEAL_TIMEOUT_SECONDS} />
+          <span className="tabular-nums">Clears in {countdown}s</span>
           <button
             onClick={clearValue}
-            className="text-destructive hover:underline ml-1"
+            className="link link-danger text-xs"
             aria-label="Clear secret value"
           >
             Clear
@@ -139,9 +140,7 @@ export function RevealButton({ secretId, versionNumber, onError }: RevealButtonP
     <button
       onClick={handleReveal}
       disabled={isLoading}
-      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm
-                 bg-primary text-primary-foreground rounded hover:bg-primary/90
-                 disabled:opacity-50 disabled:cursor-not-allowed"
+      className={`btn ${versionNumber === undefined ? 'btn-primary' : ''}`}
     >
       <Eye size={14} />
       {isLoading ? 'Loading...' : 'Reveal'}

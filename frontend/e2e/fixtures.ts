@@ -126,8 +126,9 @@ export async function setUpMfa(page: Page) {
   return { secret, recoveryCodes }
 }
 
-/** Follows a link in the vault's sidebar. Exact, because secrets are links too. */
-export const openPage = (page: Page, name: string) => page.getByRole('link', { name, exact: true }).click()
+/** Follows a link in the sidebar. */
+export const openPage = (page: Page, name: string) =>
+  page.getByRole('complementary').getByRole('link', { name, exact: true }).click()
 
 /** Answers the browser's next confirmation, and checks what it asked. */
 export function onConfirm(page: Page, message: RegExp, accept = true) {
