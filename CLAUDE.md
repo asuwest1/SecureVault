@@ -93,7 +93,14 @@ cd frontend && npm run type-check
 
 # Frontend linting (zero-warning policy)
 cd frontend && npm run lint
+
+# Functional tests in a browser (Playwright). Needs Docker and the .NET SDK: starts its own
+# empty vault and removes it afterwards. First time: npx playwright install chromium
+cd frontend && npm run e2e
 ```
+
+The report and the API's log are in `frontend/e2e/.tmp/`. Playwright tests create their own users,
+folders and secrets through the `vault` fixture, so they can run side by side.
 
 **Schema changes:** after changing an entity or its configuration, add a migration.
 CI fails if the model and the migration snapshot disagree.
