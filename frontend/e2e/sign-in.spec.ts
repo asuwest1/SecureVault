@@ -85,6 +85,18 @@ test('signs out after 15 idle minutes', async ({ page, vault }) => {
   await expect(page).toHaveURL('/login')
 })
 
+test('signs out on waking after a long sleep', async ({ page, vault }) => {
+  const user = await vault.user()
+  await page.clock.install()
+  await signIn(page, user)
+  const signedOut = page.waitForResponse('**/auth/logout')
+  // Moves the clock without running timers, as sleeping does
+  await page.clock.setSystemTime(Date.now() + 60 * 60_000)
+  await page.mouse.move(300, 300)
+  expect((await signedOut).ok()).toBe(true)
+  await expect(page).toHaveURL('/login')
+})
+
 test('keeps an active user signed in for longer than 15 minutes', async ({ page, vault }) => {
   const user = await vault.user()
   await page.clock.install()
@@ -96,8 +108,13 @@ test('keeps an active user signed in for longer than 15 minutes', async ({ page,
     await page.mouse.move(200 + i * 10, 200)
   }
   expect(signedOut, 'the idle timer ran out').toBe(false)
+  // Only the browser's clock has moved, so stand in for the server refusing the expired token
+  await page.route('**/secrets/deleted?*', route => route.fulfill({ status: 401 }), { times: 1 })
+  const refreshed = page.waitForResponse('**/auth/refresh')
   await openPage(page, 'Trash')
   await expect(page.getByRole('heading', { name: 'Trash' })).toBeVisible()
+  expect((await refreshed).ok()).toBe(true)
+  await expect(page.getByText('Nothing to restore.')).toBeVisible()
 })
 
 test('asks for a second factor, and takes each code once', async ({ page, vault }) => {

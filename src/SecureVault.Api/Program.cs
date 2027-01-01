@@ -133,7 +133,13 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                 if (user == null || !user.IsActive || user.SecurityVersion != version ||
                     principal.FindFirst("is_super_admin")?.Value != user.IsSuperAdmin.ToString().ToLowerInvariant() ||
                     !roles.SetEquals(user.UserRoles.Select(r => r.RoleId.ToString())))
+                {
                     ctx.Fail("Session revoked.");
+                    return;
+                }
+                // The token's "name" claim is not mapped to this one, which the audit log's actor comes from
+                ((System.Security.Claims.ClaimsIdentity)principal.Identity!).AddClaim(
+                    new(System.Security.Claims.ClaimTypes.Name, user.Username));
             },
             OnChallenge = ctx =>
             {

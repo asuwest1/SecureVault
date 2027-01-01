@@ -4,15 +4,20 @@ const IDLE_EVENTS = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'] as
 
 /**
  * Fires `onIdle` after `timeoutMs` of inactivity.
- * Resets the timer on any user interaction.
+ * Resets the timer on any user interaction. Timers stop while a computer sleeps, so the
+ * first interaction afterwards checks the clock instead of starting over.
  */
 export function useIdleTimeout(onIdle: () => void, timeoutMs = 15 * 60 * 1000): void {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lastActiveRef = useRef(Date.now())
   const onIdleRef = useRef(onIdle)
   onIdleRef.current = onIdle  // Keep ref current without re-registering listeners
 
   const resetTimer = useCallback(() => {
     if (timerRef.current) clearTimeout(timerRef.current)
+    const idleFor = Date.now() - lastActiveRef.current
+    lastActiveRef.current = Date.now()
+    if (idleFor >= timeoutMs) onIdleRef.current()
     timerRef.current = setTimeout(() => {
       onIdleRef.current()
     }, timeoutMs)
