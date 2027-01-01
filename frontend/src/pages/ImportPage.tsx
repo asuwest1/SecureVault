@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { errorMessage, foldersApi, importApi, type ImportResult } from '@/api'
 import { ErrorBanner } from '@/components/ErrorBanner'
+import { Page } from '@/components/Page'
 import { flattenFolders } from '@/utils/folders'
 
 const maxBytes = 9_000_000
@@ -44,44 +44,43 @@ export function ImportPage() {
     }
   }
 
-  return <main className="max-w-2xl mx-auto p-6 space-y-4">
-    <Link to="/">← Vault</Link><h1 className="text-2xl">Import</h1>
-    <p className="text-muted-foreground">Bring in passwords from a CSV file, or from KeePass using File → Export → KeePass XML (2.x). A CSV needs a first line naming its columns: name, username, password, url, notes, folder, tags.</p>
+  return <Page title="Import"
+    description="Bring in passwords from a CSV file, or from KeePass using File → Export → KeePass XML (2.x). A CSV needs a first line naming its columns: name, username, password, url, notes, folder, tags.">
     <ErrorBanner message={error} />
-    {tree.isError && <p role="alert">Unable to load folders.</p>}
+    <ErrorBanner message={tree.isError ? 'Unable to load folders.' : ''} />
 
-    {done ? <div role="status" className="border border-border rounded p-4 space-y-3">
-      <p>Imported {count(done.secrets, 'secret')}.</p>
+    {done ? <div role="status" className="panel max-w-xl space-y-4 p-5">
+      <p className="heading">Imported {count(done.secrets, 'secret')}.</p>
       <p className="text-sm">The file you imported contains readable passwords. Check a few secrets, then delete it, and empty the recycle bin.</p>
       <Notes result={done} />
-      <button className="border rounded px-3 py-2 text-sm" onClick={() => setDone(null)}>Import another file</button>
+      <button className="btn" onClick={() => setDone(null)}>Import another file</button>
     </div> : <>
-      <label className="block text-sm">File
-        <input type="file" accept=".csv,.xml,.txt" onChange={e => void chooseFile(e.target.files?.[0])} className="block mt-1" />
+      <label className="label max-w-xl">File
+        <input type="file" accept=".csv,.xml,.txt" onChange={e => void chooseFile(e.target.files?.[0])} className="field" />
       </label>
-      <label className="block text-sm">Import into
-        <select value={folderId} onChange={e => { setChosenFolder(e.target.value); setPreview(null) }} className="block mt-1 border border-input rounded p-2 bg-background">
+      <label className="label max-w-xl">Import into
+        <select value={folderId} onChange={e => { setChosenFolder(e.target.value); setPreview(null) }} className="field">
           {folders.map(f => <option key={f.id} value={f.id}>{f.path}</option>)}
         </select>
       </label>
-      {!preview && <button disabled={busy || !content || !folderId} onClick={() => void run(true)} className="border rounded px-4 py-2 text-sm disabled:opacity-50">Check file</button>}
-      {preview && <div className="border border-border rounded p-4 space-y-3">
+      {!preview && <button disabled={busy || !content || !folderId} onClick={() => void run(true)} className="btn btn-primary">Check file</button>}
+      {preview && <div className="panel max-w-xl space-y-4 p-5">
         <p><strong>{count(preview.secrets, 'secret')}</strong> will be imported.{preview.existing > 0 && ` ${count(preview.existing, 'entry').replace('entrys', 'entries')} already in the vault will be left alone.`}</p>
         {preview.newFolders.length > 0 && <details className="text-sm"><summary>{count(preview.newFolders.length, 'new folder')}</summary>
-          <ul className="list-disc pl-5">{preview.newFolders.map(f => <li key={f}>{f}</li>)}</ul>
+          <ul className="mt-1 list-disc space-y-1 pl-5 text-muted-foreground">{preview.newFolders.map(f => <li key={f}>{f}</li>)}</ul>
         </details>}
         <Notes result={preview} />
-        <p className="text-sm text-muted-foreground">People with access to the folder you chose will have the same access to everything imported into it.</p>
-        <button disabled={busy || preview.secrets === 0} onClick={() => void run(false)} className="px-4 py-2 rounded bg-primary text-primary-foreground text-sm disabled:opacity-50">Import {count(preview.secrets, 'secret')}</button>
+        <p className="hint">People with access to the folder you chose will have the same access to everything imported into it.</p>
+        <button disabled={busy || preview.secrets === 0} onClick={() => void run(false)} className="btn btn-primary">Import {count(preview.secrets, 'secret')}</button>
       </div>}
     </>}
-  </main>
+  </Page>
 }
 
 function Notes({ result }: { result: ImportResult }) {
   return <>
     {result.skipped.length > 0 && <details open className="text-sm"><summary>{result.skipped.length.toLocaleString()} can't be imported</summary>
-      <ul className="list-disc pl-5 max-h-48 overflow-y-auto">{result.skipped.map((s, i) => <li key={i}>{s}</li>)}</ul>
+      <ul className="mt-1 list-disc space-y-1 pl-5 text-muted-foreground max-h-48 overflow-y-auto">{result.skipped.map((s, i) => <li key={i}>{s}</li>)}</ul>
     </details>}
     {result.warnings.map(w => <p key={w} className="text-sm">Not included: {w}</p>)}
   </>

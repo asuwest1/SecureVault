@@ -10,17 +10,17 @@ export function VersionHistory({ secretId }: { secretId: string }) {
   const { save, busy, error } = useSave('secret-versions', 'secret')
   const [revealError, setRevealError] = useState('')
 
-  return <section className="mt-6 space-y-2">
-    <h2 className="text-lg font-semibold">Previous values</h2>
+  return <section className="space-y-3 pt-4">
+    <h2 className="heading">Previous values</h2>
     <ErrorBanner message={error || revealError} />
-    {versions.isError && <p role="alert">Unable to load previous values.</p>}
-    {versions.data?.length === 0 && <p className="text-sm text-muted-foreground">The value hasn't been changed yet.</p>}
-    {!!versions.data?.length && <ul className="border border-border rounded divide-y divide-border">
-      {versions.data.map(v => <li key={v.id} className="flex flex-wrap items-center justify-between gap-3 p-3 text-sm">
-        <span>Version {v.versionNumber}<span className="block text-muted-foreground">Replaced {new Date(v.createdAt).toLocaleString()}</span></span>
-        <span className="flex items-center gap-3">
+    <ErrorBanner message={versions.isError ? 'Unable to load previous values.' : ''} />
+    {versions.data?.length === 0 && <p className="hint">The value hasn't been changed yet.</p>}
+    {!!versions.data?.length && <ul className="rows">
+      {versions.data.map(v => <li key={v.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <span className="font-medium">Version {v.versionNumber}<span className="block font-normal text-muted-foreground">Replaced {new Date(v.createdAt).toLocaleString()}</span></span>
+        <span className="flex flex-wrap items-center gap-3">
           <RevealButton secretId={secretId} versionNumber={v.versionNumber} onError={setRevealError} />
-          <button className="border rounded px-3 py-1.5" disabled={busy} onClick={() => {
+          <button className="btn" disabled={busy} onClick={() => {
             if (confirm(`Make version ${v.versionNumber} the current value? The value it replaces is kept here.`))
               save(() => secretsApi.restoreVersion(secretId, v.versionNumber))
           }}>Restore</button>

@@ -5,7 +5,6 @@ import { useAuthStore } from '@/stores/authStore'
 import { ErrorBanner } from '@/components/ErrorBanner'
 import { copyWithAutoClear } from '@/utils/clipboard'
 
-const inputClass = 'block border border-input rounded p-2 bg-background'
 function dateFromNow(days: number) {
   const date = new Date()
   date.setDate(date.getDate() + days)
@@ -40,26 +39,26 @@ export function CreateTokenForm({ userId }: { userId: string }) {
     }
   }
 
-  return <div className="space-y-3">
+  return <div className="space-y-4">
     <ErrorBanner message={error} />
-    {created && <div role="status" className="border border-border rounded p-4 space-y-2">
+    {created && <div role="status" className="panel space-y-3 p-4 text-sm">
       <p>Token <strong>{created.name}</strong>. Copy it now; it won't be shown again:</p>
-      <code className="block break-all p-2 bg-muted text-sm">{created.token}</code>
+      <code className="code">{created.token}</code>
       <div className="flex gap-2">
-        <button className="border rounded px-2 py-1" onClick={() => copyWithAutoClear(created.token)}>Copy</button>
-        <button className="border rounded px-2 py-1" onClick={() => setCreated(null)}>Done</button>
+        <button className="btn" onClick={() => copyWithAutoClear(created.token)}>Copy</button>
+        <button className="btn" onClick={() => setCreated(null)}>Done</button>
       </div>
     </div>}
-    <form onSubmit={create} className="flex flex-wrap items-end gap-3">
-      <label className="block">Name<input name="name" required maxLength={100} pattern=".*\S.*" placeholder="e.g. build-server" className={inputClass} /></label>
-      <label className="block">Expires<input name="expires" type="date" required min={dateFromNow(0)} max={dateFromNow(365)} defaultValue={dateFromNow(90)} className={inputClass} /></label>
-      <label className="block">Can<select name="scope" className={inputClass}>
+    <form onSubmit={create} className="grid items-end gap-3 sm:grid-cols-[1fr_auto_1fr_auto]">
+      <label className="label">Name<input name="name" required maxLength={100} pattern=".*\S.*" placeholder="e.g. build-server" className="field" /></label>
+      <label className="label">Expires<input name="expires" type="date" required min={dateFromNow(0)} max={dateFromNow(365)} defaultValue={dateFromNow(90)} className="field" /></label>
+      <label className="label">Can<select name="scope" className="field">
         <option value="Read">read secrets</option>
         <option value="ReadWrite">read and change secrets</option>
         {isSuperAdmin && <option value="Admin">do everything, including administration</option>}
       </select></label>
-      <button disabled={busy} className="border rounded p-2 disabled:opacity-50">Create token</button>
+      <button disabled={busy} className="btn h-10">Create token</button>
     </form>
-    <p className="text-sm text-muted-foreground">A token works without MFA, on the secrets you have access to yourself. It can last up to a year.</p>
+    <p className="hint">A token works without MFA, on the secrets you have access to yourself. It can last up to a year.</p>
   </div>
 }

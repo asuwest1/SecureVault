@@ -64,7 +64,7 @@ test('the server enforces permissions, whatever the page shows', async ({ page, 
   expect(await status('PUT', `/users/${user.id}`, { isSuperAdmin: true })).toBe(403)
 
   await signIn(page, user)
-  await expect(page.getByText('ADMIN', { exact: true })).toBeHidden()
+  await expect(page.getByRole('navigation', { name: 'Administration' })).toBeHidden()
   for (const url of ['/admin/users', '/admin/roles', '/admin/folders', '/admin/import', '/admin/sign-in', '/audit']) {
     await page.goto(url)
     await expect(page, url).toHaveURL('/')
@@ -257,4 +257,16 @@ test('requiring MFA makes a user set it up, and an administrator can reset it', 
   await userPage.reload()
   await expect(userPage, 'signed out').toHaveURL('/login')
   await context.close()
+})
+
+test('the menu works on a phone', async ({ page, admin }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await signIn(page, admin)
+  const users = page.getByRole('link', { name: 'Users', exact: true })
+  await expect(users).toBeHidden()
+  await page.getByRole('button', { name: 'Menu' }).click()
+  await users.click()
+  await expect(page.getByRole('heading', { name: 'User Management' })).toBeVisible()
+  await expect(users).toBeHidden()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'fits the screen').toBe(true)
 })

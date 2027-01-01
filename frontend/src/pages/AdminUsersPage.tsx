@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Plus, UserX, UserCheck } from 'lucide-react'
+import { Plus, UserX, UserCheck } from 'lucide-react'
 import { errorMessage, usersApi } from '@/api'
+import { ErrorBanner } from '@/components/ErrorBanner'
+import { Page } from '@/components/Page'
 import { useAuthStore } from '@/stores/authStore'
 import { copyWithAutoClear } from '@/utils/clipboard'
 
@@ -72,113 +74,97 @@ export function AdminUsersPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      <div className="max-w-5xl mx-auto p-6">
-        <div className="flex items-center gap-3 mb-6">
-          <Link to="/" className="text-muted-foreground hover:text-foreground">
-            <ArrowLeft size={20} />
-          </Link>
-          <h1 className="text-xl font-semibold">User Management</h1>
-          <div className="ml-auto">
-            <Link to="/admin/users/new"
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground
-                         rounded text-sm font-medium hover:bg-primary/90">
-              <Plus size={14} /> New User
-            </Link>
+    <Page title="User Management" wide actions={<Link to="/admin/users/new" className="btn btn-primary"><Plus size={15} /> New User</Link>}>
+      <ErrorBanner message={error} />
+      {notice && <p role="status" className="notice">{notice}</p>}
+      {temporary && (
+        <div role="status" className="panel space-y-3 p-4 text-sm">
+          <p>Temporary password for <strong>{temporary.username}</strong>. It won't be shown again:</p>
+          <code className="code">{temporary.password}</code>
+          <div className="flex gap-2">
+            <button className="btn" onClick={() => copyWithAutoClear(temporary.password)}>Copy</button>
+            <button className="btn" onClick={() => setTemporary(null)}>Done</button>
           </div>
         </div>
+      )}
 
-        {error && <p role="alert" className="mb-4 p-3 rounded bg-destructive/10 text-destructive text-sm">{error}</p>}
-        {notice && <p role="status" className="mb-4 p-3 rounded bg-muted text-sm">{notice}</p>}
-        {temporary && (
-          <div role="status" className="mb-4 p-4 rounded border border-border space-y-2 text-sm">
-            <p>Temporary password for <strong>{temporary.username}</strong>. It won't be shown again:</p>
-            <code className="block p-2 bg-muted font-mono">{temporary.password}</code>
-            <div className="flex gap-2">
-              <button className="border rounded px-2 py-1" onClick={() => copyWithAutoClear(temporary.password)}>Copy</button>
-              <button className="border rounded px-2 py-1" onClick={() => setTemporary(null)}>Done</button>
-            </div>
-          </div>
-        )}
-
-        {isLoading ? (
-          <div className="text-center text-muted-foreground py-8">Loading...</div>
-        ) : (
-          <div className="rounded-lg border border-border overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-muted">
-                <tr>
-                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">Username</th>
-                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">Email</th>
-                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">Status</th>
-                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">Roles</th>
-                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">Auth</th>
-                  <th className="px-4 py-3"></th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {users?.map((user) => (
-                  <tr key={user.id} className="hover:bg-muted/50">
-                    <td className="px-4 py-3 font-medium">
-                      {user.username}
-                      {user.isSuperAdmin && (
-                        <span className="ml-1.5 text-xs bg-amber-100 text-amber-800 px-1 rounded">
-                          admin
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground">{user.email}</td>
-                    <td className="px-4 py-3">
-                      <span className={`text-xs px-2 py-0.5 rounded-full ${
-                        user.isActive
-                          ? 'bg-green-100 text-green-800'
-                          : 'bg-red-100 text-red-800'
-                      }`}>
-                        {user.isActive ? 'Active' : 'Inactive'}
+      {isLoading ? (
+        <div className="hint">Loading...</div>
+      ) : (
+        <div className="panel relative overflow-x-auto">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Username</th>
+                <th>Email</th>
+                <th>Status</th>
+                <th>Roles</th>
+                <th>Auth</th>
+                <th><span className="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {users?.map((user) => (
+                <tr key={user.id}>
+                  <td className="font-medium">
+                    {user.username}
+                    {user.isSuperAdmin && (
+                      <span className="chip ml-2 bg-primary/15 text-primary">
+                        admin
                       </span>
-                      {user.lockedUntil && <span className="ml-1 text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Locked</span>}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground text-xs">
-                      {user.roleIds.length} role{user.roleIds.length !== 1 ? 's' : ''}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-muted-foreground">
-                      {user.isLdapUser ? 'LDAP' : 'Local'}
-                      {user.mfaEnabled && ' + MFA'}
-                      {user.requireMfa && (user.mfaEnabled ? ' (required)' : ', MFA required')}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center justify-end gap-3 text-xs whitespace-nowrap">
-                      {user.lockedUntil && (
-                        <button className="hover:underline" disabled={accountAction.isPending} onClick={() => unlock(user)}>Unlock</button>
-                      )}
-                      {user.id !== currentUserId && (
-                        <button className="hover:underline" disabled={accountAction.isPending} onClick={() => requireMfa(user)}>{user.requireMfa ? "Don't require MFA" : 'Require MFA'}</button>
-                      )}
-                      {user.id !== currentUserId && !user.isLdapUser && (
-                        <button className="hover:underline" disabled={accountAction.isPending} onClick={() => resetPassword(user)}>Reset password</button>
-                      )}
-                      {user.id !== currentUserId && user.mfaEnabled && (
-                        <button className="hover:underline" disabled={accountAction.isPending} onClick={() => resetMfa(user)}>Reset MFA</button>
-                      )}
-                      <button
-                        onClick={() => toggleActiveMutation.mutate({
-                          id: user.id,
-                          isActive: !user.isActive
-                        })}
-                        className="text-muted-foreground hover:text-foreground"
-                        title={user.isActive ? 'Deactivate' : 'Activate'}
-                      >
-                        {user.isActive ? <UserX size={16} /> : <UserCheck size={16} />}
-                      </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </div>
+                    )}
+                  </td>
+                  <td className="text-muted-foreground">{user.email}</td>
+                  <td>
+                    <span className={`chip ${
+                      user.isActive
+                        ? 'bg-success/15 text-success'
+                        : 'bg-destructive/15 text-destructive'
+                    }`}>
+                      {user.isActive ? 'Active' : 'Inactive'}
+                    </span>
+                    {user.lockedUntil && <span className="chip ml-1.5 bg-warning/15 text-warning">Locked</span>}
+                  </td>
+                  <td className="whitespace-nowrap text-muted-foreground">
+                    {user.roleIds.length} role{user.roleIds.length !== 1 ? 's' : ''}
+                  </td>
+                  <td className="text-muted-foreground">
+                    {user.isLdapUser ? 'LDAP' : 'Local'}
+                    {user.mfaEnabled && ' + MFA'}
+                    {user.requireMfa && (user.mfaEnabled ? ' (required)' : ', MFA required')}
+                  </td>
+                  <td>
+                    <div className="flex items-center justify-end gap-4 whitespace-nowrap">
+                    {user.lockedUntil && (
+                      <button className="link" disabled={accountAction.isPending} onClick={() => unlock(user)}>Unlock</button>
+                    )}
+                    {user.id !== currentUserId && (
+                      <button className="link" disabled={accountAction.isPending} onClick={() => requireMfa(user)}>{user.requireMfa ? "Don't require MFA" : 'Require MFA'}</button>
+                    )}
+                    {user.id !== currentUserId && !user.isLdapUser && (
+                      <button className="link" disabled={accountAction.isPending} onClick={() => resetPassword(user)}>Reset password</button>
+                    )}
+                    {user.id !== currentUserId && user.mfaEnabled && (
+                      <button className="link" disabled={accountAction.isPending} onClick={() => resetMfa(user)}>Reset MFA</button>
+                    )}
+                    <button
+                      onClick={() => toggleActiveMutation.mutate({
+                        id: user.id,
+                        isActive: !user.isActive
+                      })}
+                      className="rounded-sm text-muted-foreground hover:text-foreground"
+                      title={user.isActive ? 'Deactivate' : 'Activate'}
+                    >
+                      {user.isActive ? <UserX size={16} /> : <UserCheck size={16} />}
+                    </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Page>
   )
 }

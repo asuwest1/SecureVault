@@ -41,7 +41,7 @@ test('imports a CSV file after a check, and skips what is already there', async 
   await expect(page.getByText('0 secrets will be imported. 2 entries already in the vault will be left alone.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Import 0 secrets' })).toBeDisabled()
 
-  await page.getByRole('link', { name: '← Vault' }).click()
+  await openPage(page, 'Vault')
   await page.getByPlaceholder('Search secrets...').fill(`${name}-1`)
   await page.getByRole('heading', { name: `${name}-1` }).click()
   await expect(page.getByText('some notes')).toBeVisible()

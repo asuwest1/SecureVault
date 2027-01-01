@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { Routes, Route, Navigate, Outlet } from 'react-router-dom'
+import { AppShell } from '@/components/AppShell'
 import { useAuth } from '@/hooks/useAuth'
 import { useIdleTimeout } from '@/hooks/useIdleTimeout'
 import { useAuthStore } from '@/stores/authStore'
@@ -55,7 +56,7 @@ export default function App() {
     15 * 60 * 1000
   )
 
-  if (restoring) return <p className="p-6">Restoring session...</p>
+  if (restoring) return <p className="p-8 text-muted-foreground">Restoring session...</p>
 
   return (
     <Routes>
@@ -63,43 +64,25 @@ export default function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/change-password" element={<ChangePasswordPage />} />
       <Route path="/enroll-mfa" element={<EnrollMfaPage />} />
-      <Route path="/admin/sign-in" element={<RequireAuth><RequireSuperAdmin><SignInSettingsPage /></RequireSuperAdmin></RequireAuth>} />
 
-      <Route path="/" element={
-        <RequireAuth>
-          <VaultPage />
-        </RequireAuth>
-      } />
+      <Route element={<RequireAuth><AppShell /></RequireAuth>}>
+        <Route path="/" element={<VaultPage />} />
+        <Route path="/secrets/new" element={<SecretFormPage key="new" />} />
+        <Route path="/secrets/:id" element={<SecretDetailPage />} />
+        <Route path="/secrets/:id/edit" element={<SecretFormPage />} />
+        <Route path="/trash" element={<TrashPage />} />
+        <Route path="/account/security" element={<AccountSecurityPage />} />
 
-      <Route path="/secrets/new" element={<RequireAuth><SecretFormPage key="new" /></RequireAuth>} />
-      <Route path="/secrets/:id/edit" element={<RequireAuth><SecretFormPage /></RequireAuth>} />
-      <Route path="/trash" element={<RequireAuth><TrashPage /></RequireAuth>} />
-      <Route path="/admin/folders" element={<RequireAuth><RequireSuperAdmin><FoldersPage /></RequireSuperAdmin></RequireAuth>} />
-      <Route path="/admin/import" element={<RequireAuth><RequireSuperAdmin><ImportPage /></RequireSuperAdmin></RequireAuth>} />
-      <Route path="/admin/roles" element={<RequireAuth><RequireSuperAdmin><RolesPage /></RequireSuperAdmin></RequireAuth>} />
-      <Route path="/account/security" element={<RequireAuth><AccountSecurityPage /></RequireAuth>} />
-      <Route path="/admin/users/new" element={<RequireAuth><RequireSuperAdmin><NewUserPage /></RequireSuperAdmin></RequireAuth>} />
-      <Route path="/secrets/:id" element={
-        <RequireAuth>
-          <SecretDetailPage />
-        </RequireAuth>
-      } />
-
-      <Route path="/audit" element={
-        <RequireAuth>
-          <RequireSuperAdmin>
-            <AuditLogPage />
-          </RequireSuperAdmin>
-        </RequireAuth>
-      } />
-
-      <Route path="/admin/users" element={
-        <RequireAuth>
-          <RequireSuperAdmin>
-            <AdminUsersPage />
-          </RequireSuperAdmin>
-        </RequireAuth>
-      } />
+        <Route element={<RequireSuperAdmin><Outlet /></RequireSuperAdmin>}>
+          <Route path="/admin/users" element={<AdminUsersPage />} />
+          <Route path="/admin/users/new" element={<NewUserPage />} />
+          <Route path="/admin/roles" element={<RolesPage />} />
+          <Route path="/admin/folders" element={<FoldersPage />} />
+          <Route path="/admin/import" element={<ImportPage />} />
+          <Route path="/admin/sign-in" element={<SignInSettingsPage />} />
+          <Route path="/audit" element={<AuditLogPage />} />
+        </Route>
+      </Route>
 
       <Route path="*" element={<NotFoundPage />} />
     </Routes>

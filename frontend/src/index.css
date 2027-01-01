@@ -2,58 +2,133 @@
 @tailwind components;
 @tailwind utilities;
 
-@layer base {
-  :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 221.2 83.2% 53.3%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 221.2 83.2% 53.3%;
-    --radius: 0.5rem;
-  }
-
-  .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 217.2 91.2% 59.8%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 224.3 76.3% 48%;
-  }
+/* Served with the app: the Content Security Policy allows no other host */
+@font-face {
+  font-family: 'Schibsted Grotesk';
+  font-weight: 400 900;
+  font-display: swap;
+  src: url('@fontsource-variable/schibsted-grotesk/files/schibsted-grotesk-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+100-130, U+132-151, U+154-17E, U+18F, U+1E9E, U+218-21B, U+1E80-1E85, U+1EF2-1EF3;
+}
+@font-face {
+  font-family: 'Schibsted Grotesk';
+  font-weight: 400 900;
+  font-display: swap;
+  src: url('@fontsource-variable/schibsted-grotesk/files/schibsted-grotesk-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+20-7E, U+A0-FF, U+131, U+152-153, U+2C6, U+2DA, U+2DC, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2039-203A, U+20AC, U+2122;
 }
 
 @layer base {
+  /* Dark only: gunmetal surfaces, with brass for the main action on a page */
+  :root {
+    color-scheme: dark;
+    --background: 196 22% 10%;
+    --foreground: 165 18% 92%;
+    --card: 195 20% 13.5%;
+    --card-foreground: 165 18% 92%;
+    --muted: 195 17% 18%;
+    --muted-foreground: 188 12% 68%;
+    --accent: 194 18% 21%;
+    --accent-foreground: 165 18% 96%;
+    --primary: 41 66% 62%;
+    --primary-foreground: 40 62% 9%;
+    --success: 152 42% 64%;
+    --warning: 22 88% 70%;
+    --destructive: 6 84% 72%;
+    --border: 195 14% 24%;
+    --input: 195 10% 43%;
+    --ring: 41 66% 62%;
+    --radius: 0.625rem;
+  }
+
   * {
     @apply border-border;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background font-sans text-foreground antialiased;
+  }
+  :focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-ring;
+  }
+  input[type='checkbox'] {
+    @apply h-4 w-4 accent-primary;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-border bg-muted px-3.5 text-sm font-medium transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply border-primary bg-primary font-semibold text-primary-foreground hover:bg-primary/85;
+  }
+  .btn-danger {
+    @apply border-destructive/40 bg-transparent text-destructive hover:bg-destructive/10;
+  }
+  .btn-icon {
+    @apply w-9 px-0;
+  }
+  /* Actions inside a row, or less important than a button */
+  .link {
+    @apply rounded-sm text-sm text-primary underline-offset-4 hover:underline disabled:opacity-50;
+  }
+  .link-danger {
+    @apply text-destructive;
+  }
+  .label {
+    @apply block text-sm font-medium;
+  }
+  .field {
+    @apply mt-1.5 block h-10 w-full rounded-md border border-input bg-background px-3 text-sm font-normal text-foreground transition-colors placeholder:text-muted-foreground hover:border-muted-foreground focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring;
+  }
+  textarea.field {
+    @apply h-auto py-2;
+  }
+  /* Beside a button, without a label above it */
+  .field-inline {
+    @apply mt-0 h-9;
+  }
+  input[type='file'].field {
+    @apply h-auto p-2 file:mr-3 file:rounded file:border-0 file:bg-muted file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-foreground;
+  }
+  .field-error {
+    @apply mt-1.5 text-xs text-destructive;
+  }
+  .hint {
+    @apply text-sm text-muted-foreground;
+  }
+  .panel {
+    @apply rounded-lg border border-border bg-card;
+  }
+  .rows {
+    @apply divide-y divide-border overflow-hidden rounded-lg border border-border bg-card text-sm;
+  }
+  .notice {
+    @apply rounded-md border border-border bg-muted px-4 py-3 text-sm;
+  }
+  .notice-error {
+    @apply border-destructive/35 bg-destructive/10 text-destructive;
+  }
+  .chip {
+    @apply inline-flex items-center rounded bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground;
+  }
+  .heading {
+    @apply text-lg font-semibold;
+  }
+  /* Values people copy or compare character by character */
+  .code {
+    @apply block break-all rounded-md border border-border bg-background px-3 py-2.5 font-mono text-sm;
+  }
+  .data-table {
+    @apply w-full text-left text-sm;
+  }
+  .data-table th {
+    @apply whitespace-nowrap border-b border-border px-4 py-3 font-medium text-muted-foreground;
+  }
+  .data-table td {
+    @apply whitespace-nowrap px-4 py-3;
+  }
+  .data-table tbody tr {
+    @apply border-b border-border last:border-0 hover:bg-muted/50;
   }
 }

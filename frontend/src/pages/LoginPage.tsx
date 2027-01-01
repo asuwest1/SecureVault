@@ -4,6 +4,8 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useAuth } from '@/hooks/useAuth'
 import { ApiError, authApi } from '@/api'
+import { AuthLayout } from '@/components/AuthLayout'
+import { ErrorBanner } from '@/components/ErrorBanner'
 import { decodeJwtPayload, useAuthStore } from '@/stores/authStore'
 import { useNavigate } from 'react-router-dom'
 
@@ -61,113 +63,93 @@ export function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background">
-      <div className="w-full max-w-sm p-8 rounded-lg border border-border shadow-sm">
-        <div className="mb-8 text-center">
-          <h1 className="text-2xl font-bold">SecureVault</h1>
-          <p className="text-muted-foreground text-sm mt-1">
-            {mfaRequired ? 'Enter your MFA code' : 'Sign in to your vault'}
-          </p>
-        </div>
+    <AuthLayout dial={mfaRequired ? 62 : 24} title={mfaRequired ? 'Enter your MFA code' : 'Sign in to your vault'}>
+      {error && <div className="mb-5"><ErrorBanner message={error} /></div>}
 
-        {error && (
-          <div className="mb-4 p-3 rounded bg-destructive/10 text-destructive text-sm" role="alert">
-            {error}
+      {!mfaRequired ? (
+        <form onSubmit={loginForm.handleSubmit(onLogin)} className="space-y-5">
+          <div>
+            <label htmlFor="username" className="label">
+              Username
+            </label>
+            <input
+              id="username"
+              type="text"
+              autoComplete="username"
+              className="field"
+              {...loginForm.register('username')}
+            />
+            {loginForm.formState.errors.username && (
+              <p className="field-error">
+                {loginForm.formState.errors.username.message}
+              </p>
+            )}
           </div>
-        )}
 
-        {!mfaRequired ? (
-          <form onSubmit={loginForm.handleSubmit(onLogin)} className="space-y-4">
-            <div>
-              <label htmlFor="username" className="block text-sm font-medium mb-1">
-                Username
-              </label>
-              <input
-                id="username"
-                type="text"
-                autoComplete="username"
-                className="w-full px-3 py-2 border border-input rounded-md text-sm
-                           focus:outline-none focus:ring-2 focus:ring-ring"
-                {...loginForm.register('username')}
-              />
-              {loginForm.formState.errors.username && (
-                <p className="text-destructive text-xs mt-1">
-                  {loginForm.formState.errors.username.message}
-                </p>
-              )}
-            </div>
+          <div>
+            <label htmlFor="password" className="label">
+              Password
+            </label>
+            <input
+              id="password"
+              type="password"
+              autoComplete="current-password"
+              className="field"
+              {...loginForm.register('password')}
+            />
+            {loginForm.formState.errors.password && (
+              <p className="field-error">
+                {loginForm.formState.errors.password.message}
+              </p>
+            )}
+          </div>
 
-            <div>
-              <label htmlFor="password" className="block text-sm font-medium mb-1">
-                Password
-              </label>
-              <input
-                id="password"
-                type="password"
-                autoComplete="current-password"
-                className="w-full px-3 py-2 border border-input rounded-md text-sm
-                           focus:outline-none focus:ring-2 focus:ring-ring"
-                {...loginForm.register('password')}
-              />
-              {loginForm.formState.errors.password && (
-                <p className="text-destructive text-xs mt-1">
-                  {loginForm.formState.errors.password.message}
-                </p>
-              )}
-            </div>
+          <button
+            type="submit"
+            disabled={loginForm.formState.isSubmitting}
+            className="btn btn-primary h-10 w-full"
+          >
+            {loginForm.formState.isSubmitting ? 'Signing in...' : 'Sign In'}
+          </button>
+        </form>
+      ) : (
+        <form onSubmit={mfaForm.handleSubmit(onMfaVerify)} className="space-y-5">
+          <div>
+            <label htmlFor="code" className="label">
+              Code from your app, or a recovery code
+            </label>
+            <input
+              id="code"
+              type="text"
+              autoComplete="one-time-code"
+              maxLength={24}
+              className="field text-center font-mono"
+              {...mfaForm.register('code')}
+            />
+            {mfaForm.formState.errors.code && (
+              <p className="field-error">
+                {mfaForm.formState.errors.code.message}
+              </p>
+            )}
+          </div>
 
-            <button
-              type="submit"
-              disabled={loginForm.formState.isSubmitting}
-              className="w-full py-2 px-4 bg-primary text-primary-foreground rounded-md
-                         text-sm font-medium hover:bg-primary/90 disabled:opacity-50
-                         focus:outline-none focus:ring-2 focus:ring-ring"
-            >
-              {loginForm.formState.isSubmitting ? 'Signing in...' : 'Sign In'}
-            </button>
-          </form>
-        ) : (
-          <form onSubmit={mfaForm.handleSubmit(onMfaVerify)} className="space-y-4">
-            <div>
-              <label htmlFor="code" className="block text-sm font-medium mb-1">
-                Code from your app, or a recovery code
-              </label>
-              <input
-                id="code"
-                type="text"
-                autoComplete="one-time-code"
-                maxLength={24}
-                className="w-full px-3 py-2 border border-input rounded-md text-sm
-                           text-center font-mono
-                           focus:outline-none focus:ring-2 focus:ring-ring"
-                {...mfaForm.register('code')}
-              />
-              {mfaForm.formState.errors.code && (
-                <p className="text-destructive text-xs mt-1 text-center">
-                  {mfaForm.formState.errors.code.message}
-                </p>
-              )}
-            </div>
+          <button
+            type="submit"
+            disabled={mfaForm.formState.isSubmitting}
+            className="btn btn-primary h-10 w-full"
+          >
+            {mfaForm.formState.isSubmitting ? 'Verifying...' : 'Verify'}
+          </button>
 
-            <button
-              type="submit"
-              disabled={mfaForm.formState.isSubmitting}
-              className="w-full py-2 px-4 bg-primary text-primary-foreground rounded-md
-                         text-sm font-medium hover:bg-primary/90 disabled:opacity-50"
-            >
-              {mfaForm.formState.isSubmitting ? 'Verifying...' : 'Verify'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => { setMfaRequired(false); setMfaToken(null) }}
-              className="w-full text-sm text-muted-foreground hover:underline"
-            >
-              Back to login
-            </button>
-          </form>
-        )}
-      </div>
-    </div>
+          <button
+            type="button"
+            onClick={() => { setMfaRequired(false); setMfaToken(null) }}
+            className="link mx-auto block"
+          >
+            Back to login
+          </button>
+        </form>
+      )}
+    </AuthLayout>
   )
 }
