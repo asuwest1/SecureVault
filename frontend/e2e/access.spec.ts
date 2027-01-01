@@ -1,0 +1,260 @@
+import { expect, field, onConfirm, openPage, Permission, setUpMfa, signIn, strongPassword, submitLogin, test, unique } from './fixtures.ts'
+
+test('a role set up by an administrator opens one folder to its members', async ({ page, browser, vault, admin, address }) => {
+  const [folder, otherFolder] = [await vault.folder(), await vault.folder()]
+  const secret = await vault.secret(folder.id)
+  const hidden = await vault.secret(otherFolder.id)
+  const user = await vault.user()
+  const roleName = unique('role')
+
+  await signIn(page, admin)
+  await openPage(page, 'Roles')
+  await field(page, 'name').fill(roleName)
+  await page.getByRole('button', { name: 'Create role' }).click()
+  await page.getByRole('button', { name: roleName }).click()
+  await page.getByLabel('User to add').selectOption({ label: user.username })
+  await page.getByRole('button', { name: 'Add member' }).click()
+  await expect(page.getByRole('button', { name: `${roleName} 1 member` })).toBeVisible()
+
+  await openPage(page, 'Folders')
+  await page.getByRole('button', { name: folder.name }).click()
+  await page.getByLabel('Role to add').selectOption({ label: roleName })
+  await page.getByRole('button', { name: 'Add with View' }).click()
+  const change = page.getByLabel(`${roleName}: Change`)
+  await expect(page.getByLabel(`${roleName}: View`)).toBeChecked()
+  await expect(change).not.toBeChecked()
+
+  const context = await browser.newContext({ extraHTTPHeaders: { 'X-Forwarded-For': address } })
+  const member = await context.newPage()
+  await signIn(member, user)
+  await expect(member.getByRole('heading', { level: 3 })).toHaveText([secret.name])
+  await expect(member.getByRole('button', { name: folder.name })).toBeVisible()
+  await expect(member.getByRole('button', { name: otherFolder.name })).toBeHidden()
+  await member.getByRole('heading', { name: secret.name }).click()
+  await member.getByRole('button', { name: 'Reveal' }).click()
+  await expect(member.getByLabel('Secret value', { exact: true })).toHaveValue(secret.value)
+  await expect(member.getByRole('link', { name: 'Edit' })).toBeHidden()
+  await expect(member.getByRole('button', { name: 'Delete' })).toBeHidden()
+  await member.goto(`/secrets/${hidden.id}`)
+  await expect(member.getByText('Secret not found.')).toBeVisible()
+
+  await change.click()
+  await expect(change).toBeChecked()
+  await member.goto(`/secrets/${secret.id}`)
+  await expect(member.getByRole('link', { name: 'Edit' })).toBeVisible()
+  await expect(member.getByRole('button', { name: 'Delete' })).toBeHidden()
+  await context.close()
+})
+
+test('the server enforces permissions, whatever the page shows', async ({ page, request, vault }) => {
+  const folder = await vault.folder()
+  const secret = await vault.secret(folder.id)
+  const hidden = await vault.secret((await vault.folder()).id)
+  const user = await vault.user({ roleId: (await vault.role(folder.id, Permission.View)).id })
+  const { accessToken } = await (await request.post('/api/v1/auth/login', { data: user })).json()
+  const status = async (method: string, url: string, data?: unknown) =>
+    (await request.fetch(`/api/v1${url}`, { method, data, headers: { Authorization: `Bearer ${accessToken}` } })).status()
+
+  expect(await status('GET', `/secrets/${secret.id}/value`)).toBe(200)
+  expect(await status('GET', `/secrets/${hidden.id}/value`)).toBe(404)
+  expect(await status('PUT', `/secrets/${secret.id}`, { name: 'changed' })).toBe(404)
+  expect(await status('DELETE', `/secrets/${secret.id}`)).toBe(404)
+  expect(await status('POST', '/secrets', { name: 'x', value: 'x', type: 'Password', folderId: folder.id })).toBe(404)
+  for (const url of ['/users', '/audit', '/settings/sign-in']) expect(await status('GET', url), url).toBe(403)
+  expect(await status('PUT', `/users/${user.id}`, { isSuperAdmin: true })).toBe(403)
+
+  await signIn(page, user)
+  await expect(page.getByText('ADMIN', { exact: true })).toBeHidden()
+  for (const url of ['/admin/users', '/admin/roles', '/admin/folders', '/admin/import', '/admin/sign-in', '/audit']) {
+    await page.goto(url)
+    await expect(page, url).toHaveURL('/')
+  }
+})
+
+test('only administrators can list the roles', async ({ request, vault }) => {
+  const user = await vault.user()
+  const { accessToken } = await (await request.post('/api/v1/auth/login', { data: user })).json()
+  const response = await request.get('/api/v1/roles', { headers: { Authorization: `Bearer ${accessToken}` } })
+  expect(response.status()).toBe(403)
+})
+
+test('restricting a secret overrides the folder, until the restriction is lifted', async ({ page, request, vault, admin }) => {
+  const folder = await vault.folder()
+  const secret = await vault.secret(folder.id)
+  const user = await vault.user({ roleId: (await vault.role(folder.id, Permission.View)).id })
+  const otherRole = await vault.role()
+  const { accessToken } = await (await request.post('/api/v1/auth/login', { data: user })).json()
+  const read = async () => (await request.get(`/api/v1/secrets/${secret.id}/value`,
+    { headers: { Authorization: `Bearer ${accessToken}` } })).status()
+  expect(await read()).toBe(200)
+
+  await signIn(page, admin)
+  await page.goto(`/secrets/${secret.id}`)
+  await page.getByLabel('Role to add').selectOption({ label: otherRole.name })
+  onConfirm(page, /Restrict this secret/)
+  await page.getByRole('button', { name: 'Add with View' }).click()
+  await expect(page.getByText('Restricted to these roles.')).toBeVisible()
+  expect(await read()).toBe(404)
+
+  onConfirm(page, /Lift the restriction/)
+  await page.getByRole('button', { name: 'Remove' }).click()
+  await expect(page.getByText('Follows the folder’s permissions.')).toBeVisible()
+  expect(await read()).toBe(200)
+})
+
+test('creates, renames and deletes folders, but not ones in use', async ({ page, vault, admin }) => {
+  const [name, child, renamed] = [unique('top'), unique('child'), unique('renamed')]
+  await signIn(page, admin)
+  await openPage(page, 'Folders')
+  await page.getByLabel('New top-level folder').fill(name)
+  await page.getByLabel('New top-level folder').press('Enter')
+  await page.getByRole('button', { name }).click()
+  await page.getByLabel('New subfolder').fill(child)
+  await page.getByLabel('New subfolder').press('Enter')
+  await expect(page.getByRole('button', { name: child })).toBeVisible()
+
+  await page.getByLabel('Folder name').fill(renamed)
+  await page.getByRole('button', { name: 'Rename' }).click()
+  await expect(page.getByRole('heading', { name: renamed })).toBeVisible()
+
+  onConfirm(page, new RegExp(renamed))
+  await page.getByRole('button', { name: 'Delete folder' }).click()
+  await expect(page.getByRole('alert')).toHaveText('Delete child folders before deleting this folder.')
+
+  for (const folder of [child, renamed]) {
+    await page.getByRole('button', { name: folder }).click()
+    onConfirm(page, new RegExp(folder))
+    await page.getByRole('button', { name: 'Delete folder' }).click()
+    await expect(page.getByRole('button', { name: folder })).toBeHidden()
+  }
+
+  const used = await vault.folder()
+  await vault.secret(used.id)
+  await page.reload()
+  await page.getByRole('button', { name: used.name }).click()
+  onConfirm(page, new RegExp(used.name))
+  await page.getByRole('button', { name: 'Delete folder' }).click()
+  await expect(page.getByRole('alert')).toContainText('This folder still contains secrets')
+})
+
+test('will not delete a role that a secret depends on', async ({ page, vault, admin }) => {
+  const role = await vault.role()
+  const secret = await vault.secret((await vault.folder()).id)
+  await vault.call('PUT', `/roles/${role.id}/secret-acl`, { secretId: secret.id, permissions: Permission.View })
+  await signIn(page, admin)
+  await openPage(page, 'Roles')
+  await page.getByRole('button', { name: role.name }).click()
+  await page.getByRole('button', { name: 'Delete role' }).click()
+  const panel = page.getByRole('group', { name: 'Delete role' })
+  await expect(panel).toContainText("This role can't be deleted yet.")
+  await expect(panel.getByRole('link', { name: secret.name })).toBeVisible()
+
+  await vault.call('DELETE', `/roles/${role.id}/secret-acl/${secret.id}`)
+  await page.reload()
+  await page.getByRole('button', { name: role.name }).click()
+  await page.getByRole('button', { name: 'Delete role' }).click()
+  await panel.getByRole('button', { name: 'Delete role' }).click()
+  await expect(page.getByRole('button', { name: role.name })).toBeHidden()
+})
+
+test('creates a user, and explains refused ones', async ({ page, vault, admin }) => {
+  const existing = await vault.user()
+  const user = { username: unique('user'), password: strongPassword() }
+  const create = async (username: string, password: string) => {
+    await field(page, 'username').fill(username)
+    await field(page, 'email').fill(`${username}@example.com`)
+    await field(page, 'password').fill(password)
+    await page.getByRole('button', { name: 'Create user' }).click()
+  }
+  await signIn(page, admin)
+  await openPage(page, 'Users')
+  await page.getByRole('link', { name: 'New User' }).click()
+  await create(user.username, 'alllowercase1!')
+  await expect(page.getByRole('alert')).toHaveText('Password must contain at least one uppercase letter.')
+  await create(existing.username, user.password)
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page).toHaveURL('/admin/users/new')
+  await create(user.username, user.password)
+  await expect(page).toHaveURL('/admin/users')
+  await expect(page.getByRole('row').filter({ hasText: user.username })).toContainText('Active')
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Sign Out' }).click()
+  await submitLogin(page, user)
+  await expect(page.getByText(`Welcome, ${user.username}`)).toBeVisible()
+})
+
+test('a password reset gives a temporary password that must be changed', async ({ page, browser, vault, admin, address }) => {
+  const user = await vault.user()
+  await signIn(page, admin)
+  await openPage(page, 'Users')
+  onConfirm(page, new RegExp(`Reset ${user.username}'s password`))
+  await page.getByRole('row').filter({ hasText: user.username }).getByRole('button', { name: 'Reset password' }).click()
+  const temporary = await page.getByRole('status').locator('code').innerText()
+
+  const context = await browser.newContext({ extraHTTPHeaders: { 'X-Forwarded-For': address } })
+  const userPage = await context.newPage()
+  await userPage.goto('/login')
+  await submitLogin(userPage, { username: user.username, password: temporary })
+  await expect(userPage.getByRole('heading', { name: 'Choose a new password' })).toBeVisible()
+  await userPage.goto('/trash')
+  await expect(userPage, 'no other page until it is changed').toHaveURL('/change-password')
+
+  const password = strongPassword()
+  await userPage.getByLabel('Current password').fill(temporary)
+  await userPage.getByLabel('New password', { exact: true }).fill(password)
+  await userPage.getByLabel('Confirm new password').fill(password)
+  await userPage.getByRole('button', { name: 'Change password' }).click()
+  await expect(userPage.getByText(`Welcome, ${user.username}`)).toBeVisible()
+  await context.close()
+})
+
+test('deactivating a user ends their session and stops them signing in', async ({ page, browser, vault, admin, address }) => {
+  const user = await vault.user()
+  const context = await browser.newContext({ extraHTTPHeaders: { 'X-Forwarded-For': address } })
+  const userPage = await context.newPage()
+  await signIn(userPage, user)
+
+  await signIn(page, admin)
+  await openPage(page, 'Users')
+  const row = page.getByRole('row').filter({ hasText: user.username })
+  await row.getByRole('button', { name: 'Deactivate' }).click()
+  await expect(row).toContainText('Inactive')
+  await userPage.reload()
+  await expect(userPage).toHaveURL('/login')
+  await submitLogin(userPage, user)
+  await expect(userPage.getByRole('alert')).toHaveText('Invalid credentials.')
+
+  await row.getByRole('button', { name: 'Activate' }).click()
+  await expect(row.getByText('Active', { exact: true })).toBeVisible()
+  await signIn(userPage, user)
+  await context.close()
+})
+
+test('requiring MFA makes a user set it up, and an administrator can reset it', async ({ page, browser, vault, admin, address }) => {
+  const user = await vault.user()
+  await signIn(page, admin)
+  await openPage(page, 'Users')
+  const row = page.getByRole('row').filter({ hasText: user.username })
+  onConfirm(page, /Require MFA for/)
+  await row.getByRole('button', { name: 'Require MFA' }).click()
+  await expect(row).toContainText('MFA required')
+
+  const context = await browser.newContext({ extraHTTPHeaders: { 'X-Forwarded-For': address } })
+  const userPage = await context.newPage()
+  await userPage.goto('/login')
+  await submitLogin(userPage, user)
+  await expect(userPage.getByText('Your organization requires MFA.')).toBeVisible()
+  await userPage.goto('/trash')
+  await expect(userPage).toHaveURL('/enroll-mfa')
+  await setUpMfa(userPage)
+  await expect(userPage.getByText(`Welcome, ${user.username}`)).toBeVisible()
+
+  await page.reload()
+  await expect(row).toContainText('Local + MFA (required)')
+  onConfirm(page, /Remove MFA from/)
+  await row.getByRole('button', { name: 'Reset MFA' }).click()
+  await expect(page.getByRole('status')).toContainText(`MFA removed from ${user.username}.`)
+  await userPage.reload()
+  await expect(userPage, 'signed out').toHaveURL('/login')
+  await context.close()
+})

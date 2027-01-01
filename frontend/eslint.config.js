@@ -6,12 +6,16 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 
 export default [
   {
-    ignores: ['dist'],
+    ignores: ['dist', 'e2e/.tmp'],
   },
   js.configs.recommended,
   {
     files: ['tests/**/*.cjs'],
     languageOptions: { globals: { require: 'readonly', process: 'readonly', module: 'readonly', global: 'writable', Buffer: 'readonly', Response: 'readonly' } },
+  },
+  {
+    files: ['e2e/**/*.mjs'],
+    languageOptions: { globals: { process: 'readonly', console: 'readonly' } },
   },
   {
     files: ['**/*.{ts,tsx}'],

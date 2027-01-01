@@ -13,7 +13,6 @@ interface AuthState {
   mustChangePassword: boolean
   mustEnrollMfa: boolean
   roleIds: string[]
-  expiresAt: Date | null
 
   setAuth: (token: string, payload: JwtPayload) => void
   clearAuth: () => void
@@ -39,7 +38,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   mustChangePassword: false,
   mustEnrollMfa: false,
   roleIds: [],
-  expiresAt: null,
 
   setAuth: (token: string, payload: JwtPayload) => {
     const previous = decodeJwtPayload(get().accessToken ?? '')
@@ -58,7 +56,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         : payload.role_ids
           ? [payload.role_ids]
           : [],
-      expiresAt: new Date(payload.exp * 1000),
     })
   },
 
@@ -72,14 +69,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       mustChangePassword: false,
       mustEnrollMfa: false,
       roleIds: [],
-      expiresAt: null,
     })
   },
 
-  isAuthenticated: () => {
-    const { accessToken, expiresAt } = get()
-    return !!accessToken && !!expiresAt && expiresAt > new Date()
-  },
+  // An expired access token still counts: the next request refreshes it, or clears it
+  // if the session is over
+  isAuthenticated: () => !!get().accessToken,
 }))
 
 /** Decodes a JWT payload without verification (verification is done server-side). */

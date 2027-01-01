@@ -23,6 +23,7 @@ coverage/
 # Node
 node_modules/
 frontend/dist/
+frontend/e2e/.tmp/
 
 # Docker
 docker-compose.override.local.yml

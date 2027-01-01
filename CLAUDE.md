@@ -93,7 +93,14 @@ cd frontend && npm run type-check
 
 # Frontend linting (zero-warning policy)
 cd frontend && npm run lint
+
+# Functional tests in a browser (Playwright). Needs Docker and the .NET SDK: starts its own
+# empty vault and removes it afterwards. First time: npx playwright install chromium
+cd frontend && npm run e2e
 ```
+
+The report and the API's log are in `frontend/e2e/.tmp/`. Playwright tests create their own users,
+folders and secrets through the `vault` fixture, so they can run side by side.
 
 **Schema changes:** after changing an entity or its configuration, add a migration.
 CI fails if the model and the migration snapshot disagree.
@@ -156,7 +163,8 @@ dotnet ef migrations add <Name> --output-dir Data/Migrations \
 1. Frontend: `npm ci` → type-check → build → `npm audit`
 2. Backend: restore → build → unit tests → vulnerability scan
 3. Integration tests (Testcontainers + Microsoft SQL Server 2022)
-4. Trivy filesystem scan (fails on CRITICAL/HIGH CVEs)
+4. Browser tests (Playwright); the report is uploaded if they fail
+5. Trivy filesystem scan (fails on CRITICAL/HIGH CVEs)
 
 > Note: there is no production Docker image. The Testcontainers-based
 > integration test suite still requires a Docker daemon on the CI runner

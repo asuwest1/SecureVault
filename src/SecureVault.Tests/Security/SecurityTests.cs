@@ -314,7 +314,8 @@ public class SecurityTests : IAsyncLifetime
         (await RevealAsync($"/api/v1/secrets/{id}/value")).Should().Be("keep me");
         var row = await db.Secrets.AsNoTracking().SingleAsync(s => s.Id == id);
         row.PurgeAfter.Should().BeNull();
-        (await db.AuditLogs.CountAsync(a => a.Action == Core.Enums.AuditAction.SecretRestored && a.TargetId == id)).Should().Be(1);
+        (await db.AuditLogs.SingleAsync(a => a.Action == Core.Enums.AuditAction.SecretRestored && a.TargetId == id))
+            .ActorUsername.Should().Be("editor");
     }
 
     [Fact]
@@ -1076,12 +1077,12 @@ public class SecurityTests : IAsyncLifetime
             new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", login!.AccessToken);
 
         // Verify regular user is denied access to admin-only endpoints
-        var adminEndpoints = new[] { "/api/v1/audit", "/api/v1/users" };
+        var adminEndpoints = new[] { "/api/v1/audit", "/api/v1/users", "/api/v1/roles" };
 
         foreach (var endpoint in adminEndpoints)
         {
             var response = await Client.GetAsync(endpoint);
-            response.StatusCode.Should().NotBe(HttpStatusCode.OK,
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden,
                 because: $"regular user must be denied access to admin endpoint {endpoint}");
         }
     }

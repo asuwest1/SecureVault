@@ -27,6 +27,7 @@ public class RolesController : ControllerBase
     }
 
     [HttpGet]
+    [Authorize(Policy = "SuperAdmin")]
     public async Task<IActionResult> List(CancellationToken ct)
     {
         var roles = await _db.Roles
@@ -41,6 +42,7 @@ public class RolesController : ControllerBase
     }
 
     [HttpGet("{id:guid}")]
+    [Authorize(Policy = "SuperAdmin")]
     public async Task<IActionResult> Get(Guid id, CancellationToken ct)
     {
         var role = await _db.Roles
