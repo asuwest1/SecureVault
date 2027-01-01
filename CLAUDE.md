@@ -163,7 +163,8 @@ dotnet ef migrations add <Name> --output-dir Data/Migrations \
 1. Frontend: `npm ci` → type-check → build → `npm audit`
 2. Backend: restore → build → unit tests → vulnerability scan
 3. Integration tests (Testcontainers + Microsoft SQL Server 2022)
-4. Trivy filesystem scan (fails on CRITICAL/HIGH CVEs)
+4. Browser tests (Playwright); the report is uploaded if they fail
+5. Trivy filesystem scan (fails on CRITICAL/HIGH CVEs)
 
 > Note: there is no production Docker image. The Testcontainers-based
 > integration test suite still requires a Docker daemon on the CI runner
